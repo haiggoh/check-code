@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -234,6 +235,44 @@ def test_linter_notice_survives_undecodable_version_output(tmp_path, monkeypatch
     out = hook(edit_payload(f, "rm $1", session="bin"))[1]
     # the notice probe must never take the edit's linting down with it
     assert "SC2086" in out and str(fake) in out
+
+
+def test_notice_line_is_exactly_id_version_path_nothing_else(tmp_path, monkeypatch):
+    monkeypatch.setenv("QC_SECRET_SENTINEL", "s3cr3t-value")
+    fake = _fake_shellcheck_bin(tmp_path)
+    _patch_fake_shellcheck(monkeypatch, fake)
+    monkeypatch.setattr(cc, "run_linter", lambda lin, p: [])
+    f = tmp_path / "s.sh"
+    f.write_text("#!/bin/bash\necho ok\n")
+    first = hook(edit_payload(f, "echo ok", session="pure"))[1]
+    # exact equality: pins the "id version (path)" format AND that no env/argv/token leaks in
+    assert first == ('check-code: shellcheck 9.9.9 (%s) — installed and linting the lines you '
+                     'edit ("check-code.py doctor" lists all installed linters)' % fake)
+    assert "s3cr3t-value" not in first
+
+
+def test_notice_then_findings_in_same_session(tmp_path, monkeypatch):
+    fake = _fake_shellcheck_bin(tmp_path)
+    _patch_fake_shellcheck(monkeypatch, fake)
+    calls = {"n": 0}
+
+    def fake_run(lin, p):
+        calls["n"] += 1
+        return [(2, "SC2086", "Double quote")] if calls["n"] > 1 else []
+    monkeypatch.setattr(cc, "run_linter", fake_run)
+    f = tmp_path / "s.sh"
+    f.write_text("#!/bin/bash\necho ok\n")
+    first = hook(edit_payload(f, "echo ok", session="cf"))[1]
+    assert str(fake) in first and "SC2086" not in first     # clean edit: notice only
+    f.write_text("#!/bin/bash\nrm $1\n")
+    second = hook(edit_payload(f, "rm $1", session="cf"))[1]
+    assert "SC2086" in second and str(fake) not in second   # findings appear, notice suppressed
+
+
+def test_check_help_names_the_notice_as_hook_only():
+    r = cli("--help")   # the subcommand's help= text shows in the TOP-LEVEL command list
+    text = " ".join(re.sub(r"-\n\s*", "-", r.stdout).split())   # unwrap argparse's hyphen line breaks
+    assert r.returncode == 0 and "notice is hook-only" in text
 
 
 @pytest.mark.parametrize("payload", [
