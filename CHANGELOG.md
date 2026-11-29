@@ -8,6 +8,16 @@
 - A declared server with NO catalog recipe gets one notice line per state ("no auto-install recipe for LSP server 'X' — install it yourself"), never a guess. clangd is deliberately uncovered: brew's llvm is keg-only, so no recipe can put clangd on PATH.
 - `CHECK_CODE_CLAUDE_DIR` env override (documented in `--help`) so tests and the dogfood never read the real `~/.claude`.
 - 9 new tests: planted positive (binary absent → worker installs → records `installed`; present → nothing recorded), spawn announcement names the server, disabled plugin triggers nothing, unknown server gets exactly one notice line, tier `none` unchanged, registry discovery (disabled skipped, argv-form command, marketplace fallback), fail-open. Mutation (LSP entries never join the PATH-probe/missing list) turns the spawn test red (live spawn 1, mutant 0).
+## [0.5.4] — 2026-11-29 (re-versioned to 0.6.1 in the final commit)
+
+### Added — the hook names the linter that ran, once per session per linter
+- The first edit of a session covered by an installed linter now prints one line naming
+  `id version (resolved path)` — e.g. `check-code: shellcheck 0.11.0
+  (/opt/homebrew/bin/shellcheck) — installed and linting the lines you edit …` — alone on a
+  clean edit, appended after the findings when there are any. Nobody has to go looking for
+  an installed linter anymore (user, 2026-11-29). The version probe (`<binary> --version`)
+  is cached per process and fails soft: a broken probe still shows the path. Still silent:
+  file types no linter covers, tier `none`, and every later covered edit of the same session.
 
 ## [0.5.3] — 2026-11-25
 

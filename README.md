@@ -27,7 +27,9 @@ check-code: 1 issue(s) in the lines you just edited in deploy.sh -- fix them now
   coverage goes missing), check-code prints at most one quiet line per session pointing at the
   automatic install — never an install command, never a repeat.
 - **Never block, never cost.** Findings are context for Claude, not a gate. A clean edit produces
-  no output and no tokens. Any error (timeout, crash, bad input) means no output and exit 0.
+  no findings; the first covered edit of a session prints one line naming the linter that ran
+  (id, version, resolved path), and later covered edits of the session are silent again. Any
+  error (timeout, crash, bad input) means no output and exit 0.
 
 ## Linters
 

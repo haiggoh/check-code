@@ -21,7 +21,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "0.6.0"  # also in .claude-plugin/plugin.json and CHANGELOG.md
+VERSION = "0.6.0"  # also in .claude-plugin/plugin.json and CHANGELOG.md (final re-version commit bumps to 0.6.1)
 MAX_FINDINGS = 10
 MARGIN = 2              # lines of context around an edit that still count as touched
 LINT_TIMEOUT = 10       # seconds per linter run
@@ -966,6 +966,41 @@ def _coverage_notice(path, candidates, recorded, session_id):
     return ""
 
 
+LINTER_NOTICE = ('check-code: %s — installed and linting the lines you edit '
+                 '("check-code.py doctor" lists all installed linters)')
+
+_VERSION_CACHE = {}
+
+
+def _linter_version(binary):
+    """The linter's own --version string, cached per process; "" on any failure — the
+    notice must never cost or break the hook."""
+    if binary not in _VERSION_CACHE:
+        try:
+            proc = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5)
+            match = re.search(r"\d+\.\d+(\.\d+)?", proc.stdout)
+            _VERSION_CACHE[binary] = match.group(0) if match else ""
+        except (OSError, subprocess.SubprocessError):
+            _VERSION_CACHE[binary] = ""
+    return _VERSION_CACHE[binary]
+
+
+def _linter_label(linter, binary):
+    version = _linter_version(binary)
+    return "%s %s (%s)" % (linter["id"], version, binary) if version \
+        else "%s (%s)" % (linter["id"], binary)
+
+
+def _linter_notice(installed, session_id):
+    """Once per session per linter: name the linter, its version and its resolved path,
+    so nobody has to go looking for an installed linter (user, 2026-11-29)."""
+    fresh = [lin for lin in installed if _note_once(session_id, "linter:" + lin["id"])]
+    if not fresh:
+        return ""
+    return LINTER_NOTICE % ", ".join(
+        _linter_label(lin, find_binary(lin["binary"])) for lin in fresh)
+
+
 def check_edit(payload):
     """Return the feedback text for one PostToolUse payload, or '' for nothing to say."""
     tool_input = payload.get("tool_input") or {}
@@ -992,13 +1027,15 @@ def check_edit(payload):
         if findings:  # the built-in checks need no installed linter
             return _format_findings(findings, ranges, path)
         return _coverage_notice(path, candidates, recorded, session_id)
+    notice = _linter_notice(installed, session_id)
     for linter in installed:
         for line, code, message in run_linter(linter, path):
             if in_ranges(line, ranges):
                 findings.append((line, code, message))
     if not findings:
-        return ""
-    return _format_findings(findings, ranges, path)
+        return notice
+    text = _format_findings(findings, ranges, path)
+    return text + "\n" + notice if notice else text
 
 
 def run_hook(stdin):

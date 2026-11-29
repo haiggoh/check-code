@@ -25,6 +25,9 @@ installed and reports findings **on the lines the edit touched** (the whole file
 - `check-code: <linter> is missing but your "<tier>" tier includes it — it installs automatically
   at the next session start` means a linter the recorded tier wanted went away; it repairs
   itself, or re-run `setup` to do it immediately.
+- `check-code: shellcheck 0.11.0 (/opt/homebrew/bin/shellcheck) — installed and linting the lines
+  you edit …` (once per session per linter) names the linter that just ran, its version and its
+  install path — no hunting for an installed linter; `doctor` lists all of them.
 
 ## The built-in codes
 

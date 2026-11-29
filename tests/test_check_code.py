@@ -110,13 +110,17 @@ def test_repo_ruff_config_wins(tmp_path):
     (tmp_path / "ruff.toml").write_text('[lint]\nselect = ["F"]\n')
     f = tmp_path / "m.py"
     f.write_text("def f(x=[]):\n    return x\n")
-    assert hook(edit_payload(f, "def f(x=[]):\n    return x"))[1] == ""  # B006 not selected
+    first = hook(edit_payload(f, "def f(x=[]):\n    return x"))[1]
+    assert "B006" not in first  # B006 not selected (first call may carry the linter notice)
+    assert hook(edit_payload(f, "def f(x=[]):\n    return x"))[1] == ""  # notice is once per session
 
 
 @needs_ruff
-def test_clean_edit_is_silent(tmp_path):
+def test_clean_edit_prints_linter_notice_once_then_silent(tmp_path):
     f = tmp_path / "ok.py"
     f.write_text("def f(x):\n    return x\n")
+    first = hook(edit_payload(f, "def f(x):\n    return x"))[1]
+    assert "ruff" in first and "issue(s)" not in first  # the once-per-session linter notice
     assert hook(edit_payload(f, "def f(x):\n    return x")) == (0, "")
 
 
@@ -162,6 +166,59 @@ def test_missing_linter_is_one_quiet_notice_per_session_total(tmp_path, monkeypa
     assert "pipx install ruff" not in first and "not installed" not in first
     assert hook(edit_payload(f, "x = 1", session="m"))[1] == ""
     assert "not linted" in hook(edit_payload(f, "x = 1", session="other"))[1]
+
+
+# ---------------------------------------------------------------- linter visibility (0.5.4)
+
+def _fake_shellcheck_bin(tmp_path, version=True):
+    fake = tmp_path / "bin" / "shellcheck"
+    fake.parent.mkdir(exist_ok=True)
+    if version:
+        fake.write_text("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; "
+                        "then echo 'ShellCheck - version: 9.9.9'; else echo '[]'; fi\n")
+    else:
+        fake.write_text("#!/bin/sh\nexit 1\n")
+    fake.chmod(0o755)
+    return fake
+
+
+def _patch_fake_shellcheck(monkeypatch, fake):
+    monkeypatch.setattr(cc, "find_binary", lambda name: str(fake) if name == "shellcheck" else None)
+
+
+def test_linter_notice_names_version_and_path_once_per_session(tmp_path, monkeypatch):
+    fake = _fake_shellcheck_bin(tmp_path)
+    _patch_fake_shellcheck(monkeypatch, fake)
+    monkeypatch.setattr(cc, "run_linter", lambda lin, p: [])
+    f = tmp_path / "s.sh"
+    f.write_text("#!/bin/bash\necho ok\n")
+    first = hook(edit_payload(f, "echo ok", session="vis"))[1]
+    assert "shellcheck" in first and "9.9.9" in first and str(fake) in first
+    assert hook(edit_payload(f, "echo ok", session="vis"))[1] == ""
+    again = hook(edit_payload(f, "echo ok", session="other-session"))[1]
+    assert "shellcheck" in again and str(fake) in again
+
+
+def test_findings_still_name_the_linter_once_per_session(tmp_path, monkeypatch):
+    fake = _fake_shellcheck_bin(tmp_path)
+    _patch_fake_shellcheck(monkeypatch, fake)
+    monkeypatch.setattr(cc, "run_linter", lambda lin, p: [(2, "SC2086", "Double quote")])
+    f = tmp_path / "s.sh"
+    f.write_text("#!/bin/bash\nrm $1\n")
+    first = hook(edit_payload(f, "rm $1", session="f"))[1]
+    assert "SC2086" in first and str(fake) in first
+    second = hook(edit_payload(f, "rm $1", session="f"))[1]
+    assert "SC2086" in second and str(fake) not in second
+
+
+def test_linter_notice_survives_a_failing_version_probe(tmp_path, monkeypatch):
+    fake = _fake_shellcheck_bin(tmp_path, version=False)
+    _patch_fake_shellcheck(monkeypatch, fake)
+    monkeypatch.setattr(cc, "run_linter", lambda lin, p: [])
+    f = tmp_path / "s.sh"
+    f.write_text("#!/bin/bash\necho ok\n")
+    first = hook(edit_payload(f, "echo ok", session="nv"))[1]
+    assert "shellcheck" in first and str(fake) in first
 
 
 @pytest.mark.parametrize("payload", [
@@ -564,6 +621,8 @@ def test_hardcoded_home_path_is_flagged(tmp_path):
 def test_users_shared_stays_quiet(tmp_path):
     f = tmp_path / "tool.sh"
     f.write_text("#!/bin/bash\nls /Users/Shared/fonts\n")
+    out = hook(edit_payload(f, 'ls /Users/Shared/fonts'))[1]
+    assert "HARDCODED-PATH" not in out
     assert hook(edit_payload(f, 'ls /Users/Shared/fonts'))[1] == ""
 
 
@@ -577,6 +636,8 @@ def test_tmp_built_fixture_lines_stay_quiet(tmp_path):
     f = tmp_path / "test_fix.py"
     line = '# fixture: p = tmp_path / "plugins/cache/own/name/1.2.3"  ($TMP-built)'
     f.write_text("x = 1\n" + line + "\n")
+    out = hook(edit_payload(f, line))[1]
+    assert "HARDCODED-PATH" not in out
     assert hook(edit_payload(f, line))[1] == ""
 
 
@@ -594,7 +655,9 @@ def test_hardcoded_path_scope_is_git_repos_only(tmp_path):
     # split so this test file's own source line carries no full path (the hook would flag it)
     line = 'p = "/Users/' + "bra0002h" + '/.claude/x"'
     f.write_text("x = 1\n" + line + "\n")
-    assert hook(edit_payload(f, line))[1] == ""  # not a git repo: out of scope
+    _, out = hook(edit_payload(f, line))
+    # not a git repo: out of scope (the first call may carry the once-per-session linter notice)
+    assert "HARDCODED-PATH" not in out
     subprocess.run(["git", "init", "-q", str(outside)], check=True, capture_output=True)
     _, out = hook(edit_payload(f, line))
     assert "HARDCODED-PATH" in out  # the same line, now inside a repo
@@ -715,6 +778,8 @@ def test_numbered_cancel_is_flagged(tmp_path):
 def test_numbered_action_stays_quiet(tmp_path):
     f = tmp_path / "menu.sh"
     f.write_text('#!/bin/bash\necho "1) Install everything"\n')
+    out = hook(edit_payload(f, 'echo "1) Install everything"'))[1]
+    assert "MENU-NAV" not in out
     assert hook(edit_payload(f, 'echo "1) Install everything"'))[1] == ""
 
 
@@ -722,12 +787,16 @@ def test_lowercase_label_stays_quiet(tmp_path):
     # the plan's grammar pattern targets capitalised label rows; keep scope
     f = tmp_path / "menu.sh"
     f.write_text('#!/bin/bash\necho "5) exit"\n')
+    out = hook(edit_payload(f, 'echo "5) exit"'))[1]
+    assert "MENU-NAV" not in out
     assert hook(edit_payload(f, 'echo "5) exit"'))[1] == ""
 
 
 def test_letter_navigation_stays_quiet(tmp_path):
     f = tmp_path / "menu.sh"
     f.write_text('#!/bin/bash\necho "q) Quit  ·  b Back"\n')
+    out = hook(edit_payload(f, 'echo "q) Quit  ·  b Back"'))[1]
+    assert "MENU-NAV" not in out
     assert hook(edit_payload(f, 'echo "q) Quit  ·  b Back"'))[1] == ""
 
 
@@ -1004,7 +1073,7 @@ def test_c2_tier_none_silences_and_stops_external_linters(tmp_path, monkeypatch)
     assert hook(edit_payload(f, "import os", session="v"))[1] == ""    # runs nothing, says nothing
 
 
-def test_clean_covered_edit_prints_nothing(tmp_path, monkeypatch):
+def test_clean_covered_edit_prints_the_linter_notice_once(tmp_path, monkeypatch):
     def fake_find(name):
         return "/bin/ruff" if name == "ruff" else None
     monkeypatch.setattr(cc, "find_binary", fake_find)
@@ -1012,7 +1081,9 @@ def test_clean_covered_edit_prints_nothing(tmp_path, monkeypatch):
     _setup_tier()
     f = tmp_path / "a.py"
     f.write_text("x = 1\n")
-    assert hook(edit_payload(f, "x = 1", session="w"))[1] == ""       # covered + clean: no notice
+    first = hook(edit_payload(f, "x = 1", session="w"))[1]
+    assert "ruff" in first and "/bin/ruff" in first and "issue(s)" not in first
+    assert hook(edit_payload(f, "x = 1", session="w"))[1] == ""  # covered + clean: notice once per session
 
 
 def test_findings_print_without_the_notice(tmp_path, monkeypatch):
