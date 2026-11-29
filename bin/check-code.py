@@ -980,8 +980,8 @@ def _linter_version(binary):
             proc = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5)
             match = re.search(r"\d+\.\d+(\.\d+)?", proc.stdout)
             _VERSION_CACHE[binary] = match.group(0) if match else ""
-        except (OSError, subprocess.SubprocessError):
-            _VERSION_CACHE[binary] = ""
+        except Exception:   # fail open like run_hook: a broken --version must never
+            _VERSION_CACHE[binary] = ""   # take the edit's linting down with it
     return _VERSION_CACHE[binary]
 
 
@@ -993,12 +993,13 @@ def _linter_label(linter, binary):
 
 def _linter_notice(installed, session_id):
     """Once per session per linter: name the linter, its version and its resolved path,
-    so nobody has to go looking for an installed linter (user, 2026-11-29)."""
-    fresh = [lin for lin in installed if _note_once(session_id, "linter:" + lin["id"])]
+    so nobody has to go looking for an installed linter (user, 2026-11-29).
+    `installed` is a list of (linter, resolved binary path) pairs."""
+    fresh = [(lin, binary) for lin, binary in installed
+             if _note_once(session_id, "linter:" + lin["id"])]
     if not fresh:
         return ""
-    return LINTER_NOTICE % ", ".join(
-        _linter_label(lin, find_binary(lin["binary"])) for lin in fresh)
+    return LINTER_NOTICE % ", ".join(_linter_label(lin, binary) for lin, binary in fresh)
 
 
 def check_edit(payload):
@@ -1022,16 +1023,21 @@ def check_edit(payload):
         candidates = []  # an explicit choice: no external linters run, nothing to notice
     if not candidates and not findings:
         return ""
-    installed = [lin for lin in candidates if find_binary(lin["binary"])]
+    installed = []
+    for lin in candidates:
+        binary = find_binary(lin["binary"])
+        if binary:
+            installed.append((lin, binary))
     if not installed:
         if findings:  # the built-in checks need no installed linter
             return _format_findings(findings, ranges, path)
         return _coverage_notice(path, candidates, recorded, session_id)
-    notice = _linter_notice(installed, session_id)
-    for linter in installed:
+    for linter, _binary in installed:
         for line, code, message in run_linter(linter, path):
             if in_ranges(line, ranges):
                 findings.append((line, code, message))
+    # after the linters ran: a crash above must not consume the once-per-session notice
+    notice = _linter_notice(installed, session_id)
     if not findings:
         return notice
     text = _format_findings(findings, ranges, path)
@@ -1689,8 +1695,8 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=VERSION)
     sub = parser.add_subparsers(dest="cmd", metavar="COMMAND")
     sub.add_parser("hook", help="PostToolUse entry point (reads hook JSON on stdin)")
-    p = sub.add_parser("check", help="lint a whole FILE the way the hook would "
-                                     "(a missing file: exit 2, unlike the hook)")
+    p = sub.add_parser("check", help="lint a whole FILE, findings only (the linter notice "
+                                     "is hook-only; a missing file: exit 2, unlike the hook)")
     p.add_argument("file")
     sub.add_parser("doctor", help="show which linters are installed")
     s = sub.add_parser("setup", help="install a tier's linters and record the choice",

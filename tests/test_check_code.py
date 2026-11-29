@@ -26,6 +26,7 @@ needs_sc = pytest.mark.skipif(not shutil.which("shellcheck"), reason="shellcheck
 def isolate(tmp_path, monkeypatch):
     monkeypatch.setenv("CHECK_CODE_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(cc.tempfile, "tempdir", str(tmp_path / "tmp"))
+    cc._VERSION_CACHE.clear()
     monkeypatch.delenv("CHECK_CODE_OFF", raising=False)
     monkeypatch.delenv("CHECK_CODE_MAX", raising=False)
     # the HARDCODED-PATH check only speaks inside a git repo: give every test one
@@ -219,6 +220,20 @@ def test_linter_notice_survives_a_failing_version_probe(tmp_path, monkeypatch):
     f.write_text("#!/bin/bash\necho ok\n")
     first = hook(edit_payload(f, "echo ok", session="nv"))[1]
     assert "shellcheck" in first and str(fake) in first
+
+
+def test_linter_notice_survives_undecodable_version_output(tmp_path, monkeypatch):
+    fake = tmp_path / "bin" / "shellcheck"
+    fake.parent.mkdir(exist_ok=True)
+    fake.write_text("#!/bin/sh\nprintf '\\xff\\xfe\\x00'\n")   # --version emits non-UTF-8 bytes
+    fake.chmod(0o755)
+    _patch_fake_shellcheck(monkeypatch, fake)
+    monkeypatch.setattr(cc, "run_linter", lambda lin, p: [(2, "SC2086", "Double quote")])
+    f = tmp_path / "s.sh"
+    f.write_text("#!/bin/bash\nrm $1\n")
+    out = hook(edit_payload(f, "rm $1", session="bin"))[1]
+    # the notice probe must never take the edit's linting down with it
+    assert "SC2086" in out and str(fake) in out
 
 
 @pytest.mark.parametrize("payload", [
@@ -972,8 +987,8 @@ def test_stubbed_actionlint_gets_the_format_template(tmp_path, monkeypatch):
     stub_dir.mkdir()
     calls = tmp_path / "argv.txt"
     stub = stub_dir / "actionlint"
-    stub.write_text('#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\n/bin/cat "%s"\n'
-                    % (calls, FIXTURES / "actionlint.txt"))
+    stub.write_text('#!/bin/sh\nprintf "%%s\\n" "$@" >> "%s"\n/bin/cat "%s"\n'
+                    % (calls, FIXTURES / "actionlint.txt"))  # append: the linter is also probed with --version
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(stub_dir))
     monkeypatch.setattr(cc, "EXTRA_PATH", [])
