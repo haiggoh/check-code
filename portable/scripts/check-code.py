@@ -21,7 +21,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "0.6.0"  # also in .claude-plugin/plugin.json and CHANGELOG.md
+VERSION = "0.6.1"  # also in .claude-plugin/plugin.json and CHANGELOG.md
 MAX_FINDINGS = 10
 MARGIN = 2              # lines of context around an edit that still count as touched
 LINT_TIMEOUT = 10       # seconds per linter run
@@ -903,13 +903,16 @@ def _note_once(session_id, key):
     seen.add(key)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(sorted(seen)), encoding="utf-8")
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(sorted(seen)))
+        os.replace(tmp, str(path))   # atomic: a concurrent reader never sees a torn file
         now = time.time()
         for old in path.parent.glob("*.json"):
             if now - old.stat().st_mtime > STATE_TTL:
                 old.unlink()
     except OSError:
-        pass
+        return False   # fail quiet: an unwritable state dir must not refire the notice every edit
     return True
 
 
@@ -966,6 +969,44 @@ def _coverage_notice(path, candidates, recorded, session_id):
     return ""
 
 
+LINTER_NOTICE = ('check-code: %s — installed and linting the lines you edit '
+                 '("check-code.py doctor" lists all installed linters)')
+
+_VERSION_CACHE = {}
+
+
+def _linter_version(binary):
+    """The linter's own --version string, cached per process; "" on any failure — the
+    notice must never cost or break the hook."""
+    if binary not in _VERSION_CACHE:
+        try:
+            proc = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5)
+            match = re.search(r"\d+\.\d+(\.\d+)?", proc.stdout)
+            _VERSION_CACHE[binary] = match.group(0) if match else ""
+        except Exception:   # fail open like run_hook: a broken --version must never
+            _VERSION_CACHE[binary] = ""   # take the edit's linting down with it
+    return _VERSION_CACHE[binary]
+
+
+def _linter_label(linter, binary):
+    version = _linter_version(binary)
+    return "%s %s (%s)" % (linter["id"], version, binary) if version \
+        else "%s (%s)" % (linter["id"], binary)
+
+
+def _linter_notice(installed, session_id):
+    """Once per session per linter: name the linter, its version and its resolved path,
+    so nobody has to go looking for an installed linter (user, 2026-11-29).
+    `installed` is a list of (linter, resolved binary path) pairs."""
+    if not session_id:
+        return ""   # no session id: the shared "nosession.json" would leak the once-flag across sessions
+    fresh = [(lin, binary) for lin, binary in installed
+             if _note_once(session_id, "linter:" + lin["id"])]
+    if not fresh:
+        return ""
+    return LINTER_NOTICE % ", ".join(_linter_label(lin, binary) for lin, binary in fresh)
+
+
 def check_edit(payload):
     """Return the feedback text for one PostToolUse payload, or '' for nothing to say."""
     tool_input = payload.get("tool_input") or {}
@@ -987,18 +1028,25 @@ def check_edit(payload):
         candidates = []  # an explicit choice: no external linters run, nothing to notice
     if not candidates and not findings:
         return ""
-    installed = [lin for lin in candidates if find_binary(lin["binary"])]
+    installed = []
+    for lin in candidates:
+        binary = find_binary(lin["binary"])
+        if binary:
+            installed.append((lin, binary))
     if not installed:
         if findings:  # the built-in checks need no installed linter
             return _format_findings(findings, ranges, path)
         return _coverage_notice(path, candidates, recorded, session_id)
-    for linter in installed:
+    for linter, _binary in installed:
         for line, code, message in run_linter(linter, path):
             if in_ranges(line, ranges):
                 findings.append((line, code, message))
+    # after the linters ran: a crash above must not consume the once-per-session notice
+    notice = _linter_notice(installed, session_id)
     if not findings:
-        return ""
-    return _format_findings(findings, ranges, path)
+        return notice
+    text = _format_findings(findings, ranges, path)
+    return text + "\n" + notice if notice else text
 
 
 def run_hook(stdin):
@@ -1652,8 +1700,8 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=VERSION)
     sub = parser.add_subparsers(dest="cmd", metavar="COMMAND")
     sub.add_parser("hook", help="PostToolUse entry point (reads hook JSON on stdin)")
-    p = sub.add_parser("check", help="lint a whole FILE the way the hook would "
-                                     "(a missing file: exit 2, unlike the hook)")
+    p = sub.add_parser("check", help="lint a whole FILE, findings only (the linter notice "
+                                     "is hook-only; a missing file: exit 2, unlike the hook)")
     p.add_argument("file")
     sub.add_parser("doctor", help="show which linters are installed")
     s = sub.add_parser("setup", help="install a tier's linters and record the choice",

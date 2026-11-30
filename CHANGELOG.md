@@ -1,14 +1,6 @@
 # Changelog
 
-## [0.6.0] — 2026-11-30
-
-### Added — `sync` installs the binaries behind enabled LSP plugins (waypoint `lsp-tooling-auto-install`)
-
-- New `LSP_BINARIES` catalog (jdtls, gopls, rust-analyzer, pyright — brew formulas verified present 2026-11-30). At each session start, `sync` reads the ENABLED plugins' `lspServers` (`~/.claude/plugins/installed_plugins.json` → each plugin manifest, falling back to the marketplace source when the cache copy ships no manifest; plugins disabled in `~/.claude.json` are skipped) and adds every catalog server whose binary is missing from PATH to the single background worker. Probe = binary on PATH (no functional probe — starting a server at session start would be too slow). Results record installed/failed in `sync-state.json` exactly like linters; fail-open; `setup --tier none` still opts out of everything (LSP entries are tier "basic", so basic and polyglot cover them).
-- A declared server with NO catalog recipe gets one notice line per state ("no auto-install recipe for LSP server 'X' — install it yourself"), never a guess. clangd is deliberately uncovered: brew's llvm is keg-only, so no recipe can put clangd on PATH.
-- `CHECK_CODE_CLAUDE_DIR` env override (documented in `--help`) so tests and the dogfood never read the real `~/.claude`.
-- 9 new tests: planted positive (binary absent → worker installs → records `installed`; present → nothing recorded), spawn announcement names the server, disabled plugin triggers nothing, unknown server gets exactly one notice line, tier `none` unchanged, registry discovery (disabled skipped, argv-form command, marketplace fallback), fail-open. Mutation (LSP entries never join the PATH-probe/missing list) turns the spawn test red (live spawn 1, mutant 0).
-## [0.5.4] — 2026-11-29 (re-versioned to 0.6.1 in the final commit)
+## [0.6.1] — 2026-11-30
 
 ### Added — the hook names the linter that ran, once per session per linter
 - The first edit of a session covered by an installed linter now prints one line naming
@@ -28,6 +20,14 @@
   there, deliberately: the check-then-write race between two concurrent hook processes (worst
   case: one duplicate notice line) and the 2-day `STATE_TTL` purge.
 
+## [0.6.0] — 2026-11-30
+
+### Added — `sync` installs the binaries behind enabled LSP plugins (waypoint `lsp-tooling-auto-install`)
+
+- New `LSP_BINARIES` catalog (jdtls, gopls, rust-analyzer, pyright — brew formulas verified present 2026-11-30). At each session start, `sync` reads the ENABLED plugins' `lspServers` (`~/.claude/plugins/installed_plugins.json` → each plugin manifest, falling back to the marketplace source when the cache copy ships no manifest; plugins disabled in `~/.claude.json` are skipped) and adds every catalog server whose binary is missing from PATH to the single background worker. Probe = binary on PATH (no functional probe — starting a server at session start would be too slow). Results record installed/failed in `sync-state.json` exactly like linters; fail-open; `setup --tier none` still opts out of everything (LSP entries are tier "basic", so basic and polyglot cover them).
+- A declared server with NO catalog recipe gets one notice line per state ("no auto-install recipe for LSP server 'X' — install it yourself"), never a guess. clangd is deliberately uncovered: brew's llvm is keg-only, so no recipe can put clangd on PATH.
+- `CHECK_CODE_CLAUDE_DIR` env override (documented in `--help`) so tests and the dogfood never read the real `~/.claude`.
+- 9 new tests: planted positive (binary absent → worker installs → records `installed`; present → nothing recorded), spawn announcement names the server, disabled plugin triggers nothing, unknown server gets exactly one notice line, tier `none` unchanged, registry discovery (disabled skipped, argv-form command, marketplace fallback), fail-open. Mutation (LSP entries never join the PATH-probe/missing list) turns the spawn test red (live spawn 1, mutant 0).
 ## [0.5.3] — 2026-11-25
 
 ### Fixed — typescript-lsp present-but-broken under TypeScript 7 (fixed for every user)
