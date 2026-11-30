@@ -303,6 +303,16 @@ def test_notice_skipped_without_session_id(tmp_path, monkeypatch):
     assert hook(edit_payload(f, "echo ok", session=""))[1] == ""
 
 
+def test_tier_none_silences_the_notice_even_when_linter_installed(tmp_path, monkeypatch):
+    _setup_tier("none")
+    monkeypatch.setattr(cc, "find_binary", lambda name: "/bin/" + name)  # linter "installed"
+    monkeypatch.setattr(cc, "run_linter", lambda lin, p: [(1, "F401", "unused")])
+    f = tmp_path / "a.py"
+    f.write_text("import os\n")
+    # tier "none" must block the notice path too, not just the linting
+    assert hook(edit_payload(f, "import os", session="tn"))[1] == ""
+
+
 @pytest.mark.parametrize("payload", [
     "{garbage", json.dumps({}), json.dumps({"tool_input": {"file_path": "/nonexistent/x.py"}}),
 ])
