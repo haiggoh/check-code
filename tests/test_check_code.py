@@ -2332,3 +2332,59 @@ def test_enabled_lsp_server_commands_falls_back_to_marketplace_source(tmp_path):
 
 def test_enabled_lsp_server_commands_fails_open(tmp_path):
     assert cc.enabled_lsp_server_commands(tmp_path / "missing") == []
+
+
+def test_lsp_binary_present_spawns_nothing(tmp_path, monkeypatch, capsys):
+    """Companion to the spawn test: binary ON PATH -> no worker, no message. Mutation
+    (drop the find_bin filter for LSP entries in `missing`) spawns here -> RED."""
+    home = tmp_path / "sync-home"
+    home.mkdir()
+    monkeypatch.setattr(cc, "BUILTIN", [])
+    monkeypatch.setattr(cc, "LSP_BINARIES", [_fake_lsp()])
+    argvs = []
+    rc = cc._sync_main(home, "polyglot", _sync_clock(1000.0), spawn=argvs.append,
+                       find_bin=lambda n: "/fake/" + n, lsp_commands=["fake-lsp"])
+    assert rc == 0 and argvs == [] and capsys.readouterr().out == ""
+
+
+def test_lsp_discovery_end_to_end_disabled_plugin_excluded(tmp_path, monkeypatch, capsys):
+    """Discovery drives sync: an enabled plugin's server spawns a worker naming it; a
+    disabled plugin's server never appears."""
+    home = tmp_path / "sync-home"
+    home.mkdir()
+    claude = tmp_path / "claude"
+    root = claude / "plugins" / "cache" / "fake-lsp" / "1.0.0"
+    (root / ".claude-plugin").mkdir(parents=True)
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps(
+        {"lspServers": {"fake-lsp": {"command": "fake-lsp-bin"}}}))
+    _write_registry(claude, {
+        "fake-lsp@official": [{"installPath": str(root)}],
+        "off-lsp@official": [{"installPath": str(claude / "nowhere")}],
+    })
+    (claude / ".claude.json").write_text(json.dumps(
+        {"disabledPlugins": {"off-lsp@official": True}}))
+    monkeypatch.setattr(cc, "BUILTIN", [])
+    monkeypatch.setattr(cc, "LSP_BINARIES", [_fake_lsp(server="fake-lsp-bin")])
+    cmds = cc.enabled_lsp_server_commands(claude)
+    assert cmds == ["fake-lsp-bin"]
+    argvs = []
+    cc._sync_main(home, "polyglot", _sync_clock(1000.0), spawn=argvs.append,
+                  find_bin=lambda n: "/fake/brew" if n == "brew" else None,
+                  lsp_commands=cmds)
+    out = capsys.readouterr().out
+    assert len(argvs) == 1 and "fake-lsp" in json.loads(out)["systemMessage"]
+
+
+def test_lsp_registry_list_shape_and_string_shorthand(tmp_path):
+    """Hardening: a list-shaped plugins registry and a string lspServers shorthand are
+    both tolerated instead of silently failing open to []."""
+    claude = tmp_path / "claude"
+    root = claude / "plugins" / "cache" / "x" / "1.0.0"
+    (root / ".claude-plugin").mkdir(parents=True)
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps(
+        {"lspServers": {"jdtls": "jdtls"}}))     # string shorthand, not a dict
+    reg = claude / "plugins" / "installed_plugins.json"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    reg.write_text(json.dumps({"version": 1, "plugins": [
+        {"id": "jdtls-lsp@official", "installPath": str(root)}]}))
+    assert cc.enabled_lsp_server_commands(claude) == ["jdtls"]

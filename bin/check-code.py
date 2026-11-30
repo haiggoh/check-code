@@ -1264,7 +1264,11 @@ def _disabled_plugin_ids(claude_dir):
 
 
 def _server_command(server):
-    """The binary name of an lspServers entry: a string command's first word, or argv[0]."""
+    """The binary name of an lspServers entry: a string shorthand ("jdtls"), a command
+    string's first word, or argv[0]."""
+    if isinstance(server, str):
+        parts = server.split()
+        return parts[0] if parts else None
     cmd = server.get("command") if isinstance(server, dict) else None
     if isinstance(cmd, str):
         parts = cmd.split()
@@ -1298,6 +1302,9 @@ def enabled_lsp_server_commands(claude_dir=None):
     try:
         registry = _load_json(claude_dir / "plugins" / "installed_plugins.json", {})
         plugins = registry.get("plugins") or {}
+        if isinstance(plugins, list):   # tolerate a list-shaped registry instead of
+            plugins = {p.get("id"): p for p in plugins   # silently failing open to []
+                       if isinstance(p, dict) and p.get("id")}
         disabled = _disabled_plugin_ids(claude_dir)
         commands = []
         for plugin_id, recs in plugins.items():
