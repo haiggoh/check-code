@@ -21,7 +21,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "0.5.3"  # also in .claude-plugin/plugin.json and CHANGELOG.md
+VERSION = "0.6.0"  # also in .claude-plugin/plugin.json and CHANGELOG.md
 MAX_FINDINGS = 10
 MARGIN = 2              # lines of context around an edit that still count as touched
 LINT_TIMEOUT = 10       # seconds per linter run
@@ -356,6 +356,24 @@ BUILTIN = [
      "parse": _actionlint_parse},
 ]
 
+# LSP server binaries: sync installs one only when an ENABLED plugin declares its server
+# (lspServers in the plugin manifest — see enabled_lsp_server_commands). Probe = binary on
+# PATH: starting a server at session start would be too slow, and unlike linters there is
+# no fixture to lint. tier "basic" so every tier except "none" covers them — an enabled
+# LSP plugin is explicit user intent. clangd is deliberately absent: brew's llvm is
+# keg-only, so `brew install llvm` never puts clangd on PATH; that server gets the
+# no-recipe notice line instead of a recipe that cannot verify.
+LSP_BINARIES = [
+    {"id": "jdtls", "server": "jdtls", "binary": "jdtls", "tier": "basic",
+     "install": {"manager": "brew", "cmd": ["brew", "install", "jdtls"]}},
+    {"id": "gopls", "server": "gopls", "binary": "gopls", "tier": "basic",
+     "install": {"manager": "brew", "cmd": ["brew", "install", "gopls"]}},
+    {"id": "rust-analyzer", "server": "rust-analyzer", "binary": "rust-analyzer", "tier": "basic",
+     "install": {"manager": "brew", "cmd": ["brew", "install", "rust-analyzer"]}},
+    {"id": "pyright", "server": "pyright", "binary": "pyright", "tier": "basic",
+     "install": {"manager": "brew", "cmd": ["brew", "install", "pyright"]}},
+]
+
 
 def install_cmds(linter, home=None):
     """Every install command for a linter, in order: [cmd] + extra, each a list[str], with
@@ -458,6 +476,7 @@ environment:
   CHECK_CODE_OFF=1        disable the hook
   CHECK_CODE_MAX          max findings reported per edit (default 10)
   CHECK_CODE_HOME         config dir (default ~/.claude/check-code)
+  CHECK_CODE_CLAUDE_DIR   Claude config dir for LSP-plugin discovery (default ~/.claude)
   CHECK_CODE_DEBUG=1      log hook exceptions to $CHECK_CODE_HOME/debug.log
 """ % (linter_lines,
        _wrap("  setup --tier polyglot  %s -- the recommended default: Enter in the menu, and "
@@ -1218,6 +1237,92 @@ def cmd_setup(args):
     return 0
 
 
+# ---------------------------------------------------------------- LSP server discovery
+# sync also covers the binaries behind ENABLED LSP plugins: the registry lists installed
+# plugins, each manifest's lspServers declares its server command. CHECK_CODE_CLAUDE_DIR
+# overrides the Claude config dir so tests (and the dogfood) never read the real ~/.claude.
+
+def _claude_dir():
+    return Path(os.environ.get("CHECK_CODE_CLAUDE_DIR", "~/.claude")).expanduser()
+
+
+def _disabled_plugin_ids(claude_dir):
+    cfg = _load_json(claude_dir / ".claude.json", {})
+    ids = set()
+
+    def collect(mapping):
+        if isinstance(mapping, dict):
+            ids.update(k for k, v in mapping.items() if v)
+
+    collect(cfg.get("disabledPlugins"))
+    projects = cfg.get("projects")
+    if isinstance(projects, dict):
+        for proj in projects.values():
+            if isinstance(proj, dict):
+                collect(proj.get("disabledPlugins"))
+    return ids
+
+
+def _server_command(server):
+    """The binary name of an lspServers entry: a string command's first word, or argv[0]."""
+    cmd = server.get("command") if isinstance(server, dict) else None
+    if isinstance(cmd, str):
+        parts = cmd.split()
+        return parts[0] if parts else None
+    if isinstance(cmd, list) and cmd:
+        return str(cmd[0])
+    return None
+
+
+def _plugin_manifest(claude_dir, plugin_id, install_path):
+    """The plugin's own manifest; when the cache copy lacks lspServers (some caches ship
+    only LICENSE/README), fall back to the marketplace source of the same plugin."""
+    if install_path:
+        manifest = _load_json(Path(install_path) / ".claude-plugin" / "plugin.json", None)
+        if manifest and manifest.get("lspServers"):
+            return manifest
+    name = plugin_id.split("@", 1)[0]
+    marketplaces = claude_dir / "plugins" / "marketplaces"
+    if marketplaces.is_dir():
+        for cand in sorted(marketplaces.glob("*/plugins/%s/.claude-plugin/plugin.json" % name)):
+            manifest = _load_json(cand, None)
+            if manifest and manifest.get("lspServers"):
+                return manifest
+    return None
+
+
+def enabled_lsp_server_commands(claude_dir=None):
+    """Binary names of the LSP servers declared by ENABLED plugins, in registry order.
+    Fail-open: any error -> [] (sync then installs nothing LSP)."""
+    claude_dir = Path(claude_dir or _claude_dir())
+    try:
+        registry = _load_json(claude_dir / "plugins" / "installed_plugins.json", {})
+        plugins = registry.get("plugins") or {}
+        disabled = _disabled_plugin_ids(claude_dir)
+        commands = []
+        for plugin_id, recs in plugins.items():
+            if plugin_id in disabled:
+                continue
+            for rec in (recs if isinstance(recs, list) else [recs]):
+                if not isinstance(rec, dict):
+                    continue
+                manifest = _plugin_manifest(claude_dir, plugin_id, rec.get("installPath"))
+                for server in (manifest or {}).get("lspServers", {}).values():
+                    cmd = _server_command(server)
+                    if cmd:
+                        commands.append(cmd)
+        return commands
+    except Exception:
+        return []
+
+
+def _lsp_entries_for(commands):
+    """Catalog LSP entries whose server is declared (None/empty = none). LSP entries carry
+    no functional probe: readiness is binary-on-PATH, so linter_ready() applies unchanged."""
+    wanted = set(commands or [])
+    return [e for e in LSP_BINARIES if e["server"] in wanted]
+
+
 # ---------------------------------------------------------------- sync (SessionStart)
 # The install path for people who never ran setup: at every session start this prints
 # nothing (fast, < 1 s, never blocks) unless a previous background worker has results to
@@ -1269,7 +1374,7 @@ def _lock_held(lock, clock):
         return True                     # exists but unreadable: assume held
 
 
-def _sync_main(home, tier, clock, spawn, find_bin):
+def _sync_main(home, tier, clock, spawn, find_bin, lsp_commands=None):
     """Fast session-start check. clock/spawn/find_bin injectable so tests never spawn,
     probe, or touch the real PATH. Hook fail-open: any error -> exit 0.
 
@@ -1278,7 +1383,8 @@ def _sync_main(home, tier, clock, spawn, find_bin):
     json.dumps lines are each valid but together read as 'not valid JSON' (0.5.2)."""
     messages = []
     try:
-        return _sync_main_run(home, tier, clock, spawn, find_bin, messages.append)
+        return _sync_main_run(home, tier, clock, spawn, find_bin, messages.append,
+                              lsp_commands)
     except Exception:
         return 0
     finally:
@@ -1286,10 +1392,19 @@ def _sync_main(home, tier, clock, spawn, find_bin):
             _system_message("🩻 check-code: " + " · ".join(messages))
 
 
-def _sync_main_run(home, tier, clock, spawn, find_bin, say):
+def _sync_main_run(home, tier, clock, spawn, find_bin, say, lsp_commands=None):
     if tier == "none":
         return 0
     state = _load_sync_state(home)
+    # LSP servers declared by enabled plugins: a server with no catalog recipe gets ONE
+    # notice line (never a guess); a catalog one missing from PATH joins the worker's work.
+    known = {e["server"] for e in LSP_BINARIES}
+    lsp_notices = state.setdefault("lsp_notices", {})
+    for cmd in sorted(set(lsp_commands or []) - known):
+        if not lsp_notices.get(cmd):
+            say("no auto-install recipe for LSP server '%s' — install it yourself" % cmd)
+            lsp_notices[cmd] = True
+            _save_sync_state(home, state)
     # gated linters (e.g. swiftlint without full Xcode): say the reason once per linter,
     # clear the flag when the requirement becomes met, and never spawn work for them
     notices = state.setdefault("requires_notice", {})
@@ -1318,9 +1433,11 @@ def _sync_main_run(home, tier, clock, spawn, find_bin, say):
         for _lid, res in pending:
             res["reported"] = True
         _save_sync_state(home, state)
+    lsp_work = [e for e in _lsp_entries_for(lsp_commands) if tier_covers(tier, e["tier"])]
     missing = [lin for lin in BUILTIN
                if tier_covers(tier, lin["tier"]) and lin["id"] not in unmet
-               and not find_bin(lin["binary"])]
+               and not find_bin(lin["binary"])] + \
+              [e for e in lsp_work if not find_bin(e["binary"])]
     # A PRESENT binary is only trusted when the worker's cached probe verdict is fresh:
     # present-but-broken (stub typescript lib -> noServer) is the exact silent failure
     # this release exists to kill. Probing here would be too slow, so the worker probes
@@ -1376,13 +1493,13 @@ def _sync_main_run(home, tier, clock, spawn, find_bin, say):
     return 0
 
 
-def _sync_worker(home, tier, clock, run_install, ready):
+def _sync_worker(home, tier, clock, run_install, ready, lsp_commands=None):
     """The detached installer. Re-checks the WHOLE tier with readiness (probe included, so
     a present-but-broken linter counts as not installed), installs what is missing,
     records installed/failed per id for the next sync to report, releases the lock.
     Never prints to the hook; never raises out."""
     try:
-        _sync_worker_run(home, tier, clock, run_install, ready)
+        _sync_worker_run(home, tier, clock, run_install, ready, lsp_commands)
         return 0
     except Exception:
         return 0
@@ -1390,12 +1507,13 @@ def _sync_worker(home, tier, clock, run_install, ready):
         _release_lock(home / SYNC_LOCK)
 
 
-def _sync_worker_run(home, tier, clock, run_install, ready):
+def _sync_worker_run(home, tier, clock, run_install, ready, lsp_commands=None):
     if tier == "none":
         return
     state = _load_sync_state(home)
     now = clock()
-    for lin in [dict(item) for item in BUILTIN]:
+    for lin in [dict(item) for item in BUILTIN] + \
+               [dict(e) for e in _lsp_entries_for(lsp_commands)]:
         if not tier_covers(tier, lin["tier"]):
             continue
         if requirement_unmet(lin):
@@ -1439,9 +1557,11 @@ def _spawn(argv):
 
 def cmd_sync(args):
     tier = recorded_tier() or DEFAULT_TIER   # absent config = the opt-out default
+    lsp_commands = enabled_lsp_server_commands()
     if getattr(args, "worker", False):
-        return _sync_worker(config_home(), tier, time.time, _run_install, linter_ready)
-    return _sync_main(config_home(), tier, time.time, _spawn, find_binary)
+        return _sync_worker(config_home(), tier, time.time, _run_install, linter_ready,
+                            lsp_commands)
+    return _sync_main(config_home(), tier, time.time, _spawn, find_binary, lsp_commands)
 
 
 # ---------------------------------------------------------------- CLI

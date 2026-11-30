@@ -2203,3 +2203,132 @@ def test_sync_all_three_messages_print_one_json_document(tmp_path, monkeypatch, 
                   find_bin=lambda n: "/fake/brew" if n == "brew" else None)
     msg = _assert_single_json_document(capsys.readouterr().out)["systemMessage"]
     assert "could not install fake" in msg and "no npm here" in msg and "installing fake" in msg
+
+
+# ---- 0.6.0: LSP server binaries in sync (enabled plugins' lspServers) ---------------
+
+def _fake_lsp(**over):
+    base = {"id": "fake-lsp", "server": "fake-lsp", "binary": "fake-lsp-bin", "tier": "basic",
+            "install": {"manager": "brew", "cmd": ["brew", "install", "fake-lsp"]}}
+    base.update(over)
+    return base
+
+
+def test_lsp_worker_records_missing_then_installed(tmp_path, monkeypatch):
+    """Planted positive: server declared by an enabled plugin, binary absent -> the worker
+    installs and records 'installed'; with the binary already present nothing is recorded."""
+    home = tmp_path / "sync-home"
+    home.mkdir()
+    monkeypatch.setattr(cc, "BUILTIN", [])
+    monkeypatch.setattr(cc, "LSP_BINARIES", [_fake_lsp()])
+    calls = []
+
+    def run_install(cmd):
+        calls.append(list(cmd))
+        return True, "ok"
+
+    cc._sync_worker(home, "polyglot", _sync_clock(5000.0), run_install,
+                    ready=lambda lin: bool(calls), lsp_commands=["fake-lsp"])
+    assert calls == [["brew", "install", "fake-lsp"]]
+    state = json.loads((home / "sync-state.json").read_text())
+    assert state["results"]["fake-lsp"]["status"] == "installed"
+    cc._sync_worker(home, "polyglot", _sync_clock(6000.0), run_install,
+                    ready=lambda lin: True, lsp_commands=["fake-lsp"])
+    state = json.loads((home / "sync-state.json").read_text())
+    assert len(calls) == 1 and state["results"]["fake-lsp"]["status"] == "installed"
+
+
+def test_lsp_main_spawns_one_worker_naming_the_server(tmp_path, monkeypatch, capsys):
+    """Mutation guard: skipping the PATH probe (LSP entry never joins `missing`) leaves
+    argvs empty — this test goes red."""
+    home = tmp_path / "sync-home"
+    home.mkdir()
+    monkeypatch.setattr(cc, "BUILTIN", [])
+    monkeypatch.setattr(cc, "LSP_BINARIES", [_fake_lsp()])
+    argvs = []
+    rc = cc._sync_main(home, "polyglot", _sync_clock(1000.0), spawn=argvs.append,
+                       find_bin=lambda n: "/fake/brew" if n == "brew" else None,
+                       lsp_commands=["fake-lsp"])
+    out = capsys.readouterr().out.strip()
+    assert rc == 0 and len(argvs) == 1 and argvs[0][-2:] == ["sync", "--worker"]
+    assert "fake-lsp" in json.loads(out)["systemMessage"]
+
+
+def test_lsp_disabled_plugin_triggers_nothing(tmp_path, monkeypatch, capsys):
+    """Only ENABLED LSP plugins count: no declared server -> no spawn, no worker results."""
+    home = tmp_path / "sync-home"
+    home.mkdir()
+    monkeypatch.setattr(cc, "BUILTIN", [])
+    monkeypatch.setattr(cc, "LSP_BINARIES", [_fake_lsp()])
+    argvs = []
+    rc = cc._sync_main(home, "polyglot", _sync_clock(1000.0), spawn=argvs.append,
+                       find_bin=lambda n: None, lsp_commands=[])
+    assert rc == 0 and argvs == [] and capsys.readouterr().out == ""
+    cc._sync_worker(home, "polyglot", _sync_clock(1000.0), lambda c: (True, "ok"),
+                    lambda lin: False, lsp_commands=[])
+    state_file = home / "sync-state.json"
+    assert not state_file.exists() or \
+        "fake-lsp" not in json.loads(state_file.read_text()).get("results", {})
+
+
+def test_lsp_unknown_server_gets_one_notice_line(tmp_path, monkeypatch):
+    """A server command with no catalog recipe gets ONE notice line, never a guess."""
+    home = tmp_path / "sync-home"
+    home.mkdir()
+    monkeypatch.setattr(cc, "BUILTIN", [])
+    monkeypatch.setattr(cc, "LSP_BINARIES", [_fake_lsp()])
+    said = []
+    for t in (1000.0, 2000.0):
+        cc._sync_main_run(home, "polyglot", _sync_clock(t), spawn=lambda a: None,
+                          find_bin=lambda n: "/fake/" + n, say=said.append,
+                          lsp_commands=["mystery-lsp"])
+    notices = [m for m in said if "mystery-lsp" in m]
+    assert len(notices) == 1 and "no auto-install recipe" in notices[0]
+
+
+def test_lsp_tier_none_opt_out_unchanged(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "sync-home"
+    home.mkdir()
+    monkeypatch.setattr(cc, "BUILTIN", [])
+    monkeypatch.setattr(cc, "LSP_BINARIES", [_fake_lsp()])
+    argvs = []
+    rc = cc._sync_main(home, "none", _sync_clock(1000.0), spawn=argvs.append,
+                       find_bin=lambda n: None, lsp_commands=["fake-lsp"])
+    assert rc == 0 and argvs == [] and capsys.readouterr().out == ""
+
+
+def _write_registry(claude, plugins):
+    reg = claude / "plugins" / "installed_plugins.json"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    reg.write_text(json.dumps({"version": 1, "plugins": plugins}))
+
+
+def test_enabled_lsp_server_commands_reads_registry_and_skips_disabled(tmp_path):
+    claude = tmp_path / "claude"
+    root = claude / "plugins" / "cache" / "jdtls-lsp" / "1.0.0"
+    (root / ".claude-plugin").mkdir(parents=True)
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps(
+        {"lspServers": {"jdtls": {"command": "jdtls"},
+                        "ts": {"command": ["typescript-language-server", "--stdio"]}}}))
+    _write_registry(claude, {
+        "jdtls-lsp@official": [{"installPath": str(root)}],
+        "off-lsp@official": [{"installPath": str(claude / "nowhere")}],
+    })
+    (claude / ".claude.json").write_text(json.dumps(
+        {"disabledPlugins": {"off-lsp@official": True}}))
+    assert cc.enabled_lsp_server_commands(claude) == ["jdtls", "typescript-language-server"]
+
+
+def test_enabled_lsp_server_commands_falls_back_to_marketplace_source(tmp_path):
+    """A cache copy without a manifest (jdtls-lsp ships only LICENSE/README) still yields
+    its servers via the marketplace source of the same plugin."""
+    claude = tmp_path / "claude"
+    _write_registry(claude, {"gopls-lsp@official": [{"installPath": str(claude / "nowhere")}]})
+    mk = claude / "plugins" / "marketplaces" / "official" / "plugins" / "gopls-lsp" / ".claude-plugin"
+    mk.mkdir(parents=True)
+    (mk / "plugin.json").write_text(json.dumps({"lspServers": {"gopls": {"command": "gopls"}}}))
+    assert cc.enabled_lsp_server_commands(claude) == ["gopls"]
+
+
+def test_enabled_lsp_server_commands_fails_open(tmp_path):
+    assert cc.enabled_lsp_server_commands(tmp_path / "missing") == []
