@@ -21,7 +21,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "0.6.1"  # also in .claude-plugin/plugin.json and CHANGELOG.md
+VERSION = "0.6.2"  # also in .claude-plugin/plugin.json and CHANGELOG.md
 MAX_FINDINGS = 10
 MARGIN = 2              # lines of context around an edit that still count as touched
 LINT_TIMEOUT = 10       # seconds per linter run
@@ -1500,10 +1500,14 @@ def _sync_main_run(home, tier, clock, spawn, find_bin, say, lsp_commands=None):
     probes = state.get("probes") or {}
     # a probe-carrying linter whose repair steps (extra) never succeeded is due NOW, even
     # with a fresh cache: a cached FAILED probe under an older release must not wait out
-    # PROBE_INTERVAL when this release can fix it (Review Focus 3)
+    # PROBE_INTERVAL when this release can fix it (Review Focus 3). A cached PASSING probe
+    # exempts it, though — the linter works, whatever route installed it; keying this on
+    # extra_ok alone re-verified every launch forever on such machines (2026-11-30, 0.6.2)
     extra_pending = {lin["id"] for lin in BUILTIN
                      if len(install_cmds(lin)) > 1
-                     and not (state.get("extra_ok") or {}).get(lin["id"])}
+                     and not (state.get("extra_ok") or {}).get(lin["id"])
+                     and not (isinstance(probes.get(lin["id"]), dict)
+                              and probes[lin["id"]].get("ok"))}
     due = [lin for lin in BUILTIN
            if tier_covers(tier, lin["tier"]) and lin["id"] not in unmet and "probe" in lin
            and find_bin(lin["binary"])

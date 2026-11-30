@@ -2104,6 +2104,31 @@ def test_main_spawns_for_failed_probe_when_extra_pending(tmp_path, monkeypatch):
     assert len(spawned) == 1             # fresh-but-FAILED probe + pending extra -> due now
 
 
+def test_main_silent_for_fresh_passing_probe_when_extra_pending(tmp_path, monkeypatch, capsys):
+    """Mirror of the failed-probe rule: a FRESH PASSING probe means the linter works, so
+    repair steps that never ran (extra_ok unset) must NOT make every session re-verify.
+    2026-11-30: typescript-lsp was functional via a non-sync install, the worker's probe
+    passed and took the skip path, extra_ok was never written, and SessionStart printed
+    'verifying typescript-lsp in the background' on EVERY launch."""
+    home = tmp_path / "sync-home"
+    home.mkdir()
+    lin = _fake_linter(probe={"fixture": "scripts/probe/bad.ts", "expect_code": "2322"},
+                       install={"manager": "brew", "cmd": ["brew", "install", "fake"],
+                                "extra": [["npm", "install", "--prefix", "{home}/tsserver",
+                                           "typescript@6"]]})
+    monkeypatch.setattr(cc, "BUILTIN", [lin])
+    (home / "sync-state.json").write_text(json.dumps(
+        {"probes": {"fake": {"ok": True, "at": 1000.0}}, "results": {}}))
+    spawned = []
+    rc = cc._sync_main(home, "polyglot", _sync_clock(2000.0), spawned.append,
+                         lambda n: "/fake/" + n)
+    assert rc == 0 and spawned == [] and capsys.readouterr().out == ""
+    # after PROBE_INTERVAL a passing probe is still re-verified once (daily cadence kept)
+    cc._sync_main(home, "polyglot", _sync_clock(1000.0 + cc.PROBE_INTERVAL + 1),
+                  spawned.append, lambda n: "/fake/" + n)
+    assert len(spawned) == 1
+
+
 def test_worker_retries_failed_extra_linter_within_24h(tmp_path, monkeypatch):
     """The worker's 24 h failed-retry guard must NOT suppress the new extra repair steps:
     with extra pending, the installs run even 1 h after the last failure."""

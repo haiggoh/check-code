@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.2] — 2026-12-01
+
+### Fixed — sync stops re-verifying a functional typescript-lsp at every session start
+- A linter with multi-step install steps (`brew` + `npm` extra, i.e. typescript-lsp) whose
+  repair steps were never recorded as applied was re-verified at EVERY session start, even
+  when the worker's cached probe verdict was fresh and PASSING. On machines where the
+  linter was made functional by any route other than sync's own two-step run, the probe
+  passes, the worker takes the skip path, `extra_ok` is never written, and SessionStart
+  printed "verifying typescript-lsp in the background" on every launch forever (user,
+  2026-11-30). The due-now rule now keys on the cached probe verdict: a FAILED probe still
+  re-verifies immediately (Review Focus 3 unchanged, test kept); a PASSING probe is
+  re-verified only after PROBE_INTERVAL like every other linter.
+
 ## [0.6.1] — 2026-11-30
 
 ### Added — the hook names the linter that ran, once per session per linter
