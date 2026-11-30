@@ -19,6 +19,15 @@
   is cached per process and fails soft: a broken probe still shows the path. Still silent:
   file types no linter covers, tier `none`, and every later covered edit of the same session.
 
+### Fixed — the once-per-session state fails quiet and stays session-scoped
+- `_note_once` now writes the state file atomically (mkstemp + `os.replace`, so a concurrent
+  hook process never reads a torn file) and returns `False` when the write fails: a read-only
+  or full tmpdir no longer makes a notice refire on every edit. The linter notice is also
+  skipped when the payload carries no session id — the shared `nosession.json` could
+  otherwise suppress it across sessions (waypoint `check-code-note-once-once`). Still open
+  there, deliberately: the check-then-write race between two concurrent hook processes (worst
+  case: one duplicate notice line) and the 2-day `STATE_TTL` purge.
+
 ## [0.5.3] — 2026-11-25
 
 ### Fixed — typescript-lsp present-but-broken under TypeScript 7 (fixed for every user)

@@ -903,13 +903,16 @@ def _note_once(session_id, key):
     seen.add(key)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(sorted(seen)), encoding="utf-8")
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(sorted(seen)))
+        os.replace(tmp, str(path))   # atomic: a concurrent reader never sees a torn file
         now = time.time()
         for old in path.parent.glob("*.json"):
             if now - old.stat().st_mtime > STATE_TTL:
                 old.unlink()
     except OSError:
-        pass
+        return False   # fail quiet: an unwritable state dir must not refire the notice every edit
     return True
 
 
@@ -995,6 +998,8 @@ def _linter_notice(installed, session_id):
     """Once per session per linter: name the linter, its version and its resolved path,
     so nobody has to go looking for an installed linter (user, 2026-11-29).
     `installed` is a list of (linter, resolved binary path) pairs."""
+    if not session_id:
+        return ""   # no session id: the shared "nosession.json" would leak the once-flag across sessions
     fresh = [(lin, binary) for lin, binary in installed
              if _note_once(session_id, "linter:" + lin["id"])]
     if not fresh:

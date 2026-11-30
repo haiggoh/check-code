@@ -275,6 +275,34 @@ def test_check_help_names_the_notice_as_hook_only():
     assert r.returncode == 0 and "notice is hook-only" in text
 
 
+def test_notice_fails_quiet_when_state_dir_is_unwritable(tmp_path, monkeypatch):
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    ro.chmod(0o555)
+    monkeypatch.setattr(cc.tempfile, "tempdir", str(ro))
+    fake = _fake_shellcheck_bin(tmp_path)
+    _patch_fake_shellcheck(monkeypatch, fake)
+    monkeypatch.setattr(cc, "run_linter", lambda lin, p: [])
+    f = tmp_path / "s.sh"
+    f.write_text("#!/bin/bash\necho ok\n")
+    try:
+        # unwritable state dir: the notice must NOT refire on every edit, and never crash
+        assert hook(edit_payload(f, "echo ok", session="ro"))[1] == ""
+        assert hook(edit_payload(f, "echo ok", session="ro"))[1] == ""
+    finally:
+        ro.chmod(0o755)
+
+
+def test_notice_skipped_without_session_id(tmp_path, monkeypatch):
+    fake = _fake_shellcheck_bin(tmp_path)
+    _patch_fake_shellcheck(monkeypatch, fake)
+    monkeypatch.setattr(cc, "run_linter", lambda lin, p: [])
+    f = tmp_path / "s.sh"
+    f.write_text("#!/bin/bash\necho ok\n")
+    # no session id: the shared "nosession.json" would leak the once-flag across sessions
+    assert hook(edit_payload(f, "echo ok", session=""))[1] == ""
+
+
 @pytest.mark.parametrize("payload", [
     "{garbage", json.dumps({}), json.dumps({"tool_input": {"file_path": "/nonexistent/x.py"}}),
 ])
