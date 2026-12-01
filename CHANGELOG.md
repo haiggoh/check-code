@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.3] — 2026-12-01
+
+### Internal — test bootstrap is pyright-clean (waypoint `check-code-pyright-advisories`)
+- `tests/test_check_code.py`: the `importlib` bootstrap now asserts `spec`/`spec.loader`
+  non-None, and the two `Path(cc.__file__)` re-derivations use the existing `SCRIPT`
+  constant — Pyright drops from 8 errors to 1 (the remaining one is the unresolved
+  `pytest` import, an editor-venv artifact: pytest lives in the pipx venv, and no
+  repo-committed config should hardcode a personal path). The unused-parameter hints on
+  destructuring lambdas are intentional and stay. No behavior change; 243 tests pass.
+
 ## [0.6.2] — 2026-12-01
 
 ### Fixed — sync stops re-verifying a functional typescript-lsp at every session start

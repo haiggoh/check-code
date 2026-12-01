@@ -16,6 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "bin" / "check-code.py"
 spec = importlib.util.spec_from_file_location("check_code", SCRIPT)
+assert spec is not None and spec.loader is not None   # spec_from_file_location only fails on a bad name
 cc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cc)
 
@@ -1433,7 +1434,7 @@ def test_typescript_lsp_entry_carries_probe_and_full_install():
     entry = next(e for e in cc.BUILTIN if e["id"] == "typescript-lsp")
     assert entry["install"]["cmd"] == ["brew", "install", "typescript-language-server", "typescript"]
     assert entry["probe"]["expect_code"] == "2322"
-    fixture = Path(cc.__file__).resolve().parent.parent / entry["probe"]["fixture"]
+    fixture = SCRIPT.parent.parent / entry["probe"]["fixture"]
     assert fixture.is_file(), fixture
 
 
@@ -2208,7 +2209,7 @@ def test_sync_without_a_package_manager_prints_the_command_once(tmp_path, monkey
 
 
 def test_hooks_json_runs_sync_on_session_start():
-    hooks = json.loads((Path(cc.__file__).resolve().parent.parent / "hooks" / "hooks.json")
+    hooks = json.loads((SCRIPT.parent.parent / "hooks" / "hooks.json")
                        .read_text(encoding="utf-8"))
     hook_cmds = [h for e in (hooks["hooks"].get("SessionStart") or [])
                  for h in e.get("hooks", [])]
