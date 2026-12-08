@@ -666,6 +666,57 @@ def test_gated_import_cost_tracker_regression(tmp_path, monkeypatch):
     assert re.findall(r"L(\d+) GATED-IMPORT", out) == ["9"]
 
 
+def test_gated_import_picks_the_highest_version_module(tmp_path, monkeypatch):
+    # floor 3.11: tomllib (3.11) is within the floor, annotationlib (3.14) is not — the 3.14 hit must win
+    monkeypatch.setenv("CHECK_CODE_PYTHON_FLOOR", "3.11")
+    f = tmp_path / "m.py"
+    f.write_text("import tomllib, annotationlib\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) GATED-IMPORT", out) == ["1"]
+    assert "annotationlib" in out and "3.14" in out
+    assert "import of tomllib" not in out
+
+
+def test_gated_import_whole_compression_package_is_3_14(tmp_path, monkeypatch):
+    # the compression package itself is new in 3.14 — `from compression import gzip` counts too
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = tmp_path / "m.py"
+    f.write_text("from compression import gzip\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) GATED-IMPORT", out) == ["1"]
+    assert "of compression needs Python 3.14" in out
+
+
+def test_gated_import_pyproject_compatible_release_floor(tmp_path, monkeypatch):
+    # ~=3.11 means >=3.11,<4: tomllib (3.11) is within the floor
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nrequires-python = "~=3.11"\n')
+    f = tmp_path / "m.py"
+    f.write_text("import tomllib\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" not in out
+
+
+def test_gated_import_pyproject_strictly_greater_floor(tmp_path, monkeypatch):
+    # >3.10 means at least 3.11 — same floor as >=3.11
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nrequires-python = ">3.10"\n')
+    f = tmp_path / "m.py"
+    f.write_text("import tomllib\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" not in out
+
+
+def test_gated_import_commented_requires_python_does_not_set_floor(tmp_path, monkeypatch):
+    # a commented-out requires-python must not raise the floor (anchored to line start)
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\n# requires-python = ">=3.12"\n')
+    f = tmp_path / "m.py"
+    f.write_text("import tomllib\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) GATED-IMPORT", out) == ["1"]
+
+
 # ---------------------------------------------------------------- built-in checks: silent-stderr
 
 # verbatim lines from cost-tracker v0.26.2 bin/statusline-render.sh (537 and 552),
@@ -860,6 +911,59 @@ def test_bash4_in_single_quotes_stays_quiet(tmp_path):
     f.write_text("#!/bin/bash\necho 'declare -A m'\n")
     _, out = hook(write_payload(f))
     assert "BASH4-ONLY" not in out
+
+
+def test_bash4_trailing_comment_stays_quiet(tmp_path):
+    # the rule's own advice ends in a trailing comment — flagging it would be self-defeating
+    f = tmp_path / "a.sh"
+    f.write_text('#!/bin/bash\nwhile read -r l; do a+=("$l"); done < f  # bash 3.2: no mapfile\n')
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out
+
+
+def test_bash4_construct_with_trailing_comment_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\ndeclare -A m  # map\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["2"]
+
+
+def test_bash4_hash_inside_expansion_is_not_a_comment(tmp_path):
+    # ${#arr[@]} keeps its # (no whitespace before it); the mapfile after `;` is command position
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\necho ${#arr[@]}; mapfile -t a < f\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["2"]
+
+
+def test_bash4_mapfile_as_plain_word_stays_quiet(tmp_path):
+    # only command position counts: cat "$mapfile" / cp a mapfile.json are not mapfile calls
+    f = tmp_path / "a.sh"
+    f.write_text('#!/bin/bash\ncat "$mapfile"\ncp a mapfile.json b\n')
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out
+
+
+def test_bash4_mapfile_in_command_position_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nmapfile -t a < f\ntrue && readarray -t b < g\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["2", "3"]
+
+
+def test_bash4_shopt_query_globstar_stays_quiet(tmp_path):
+    # `shopt -q globstar` only ASKS whether the option is set — safe on bash 3.2
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nshopt -q globstar 2>/dev/null && echo on\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out
+
+
+def test_bash4_shopt_s_globstar_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nshopt -s globstar\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["2"]
 
 
 def test_bash4_untouched_line_stays_quiet(tmp_path):
