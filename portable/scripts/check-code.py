@@ -725,11 +725,15 @@ GATED_MODULES = {
     "tomllib": (3, 11),
     "wsgiref.types": (3, 11),
     "annotationlib": (3, 14),
+    "compression": (3, 14),     # the whole package is new in 3.14, not just compression.zstd
     "compression.zstd": (3, 14),
     "string.templatelib": (3, 14),
 }
 DEFAULT_PYTHON_FLOOR = (3, 9)   # the CLT floor: what /usr/bin/python3 ships on macOS
-PYPROJECT_REQUIRES_PYTHON = re.compile(r"requires-python\s*=\s*[\"'][^\"']*>=\s*3\.(\d+)")
+# anchored to line start (re.M): a commented-out `# requires-python = ...` must not set the floor;
+# the operator is captured so `~=3.N` counts as 3.N and `>3.N` as 3.(N+1)
+PYPROJECT_REQUIRES_PYTHON = re.compile(
+    r"^\s*requires-python\s*=\s*[\"'](>=|~=|>)?\s*3\.(\d+)", re.M)
 
 
 def _dotted(func):
@@ -843,18 +847,20 @@ def _silent_stderr_lines(content):
 
 # BASH4-ONLY: constructs that need bash 4.x while /bin/bash on macOS is 3.2. It applies
 # ONLY to files whose shebang names bash — zsh spells these its own way, /bin/sh is POSIX,
-# and a shebangless file is not claimed to be bash at all. Comment lines and single-quoted
-# strings are skipped, to keep false positives down.
+# and a shebangless file is not claimed to be bash at all. Comment lines, trailing comments
+# and single-quoted strings are skipped, to keep false positives down.
 BASH4_TABLE = [
     (re.compile(r"\b(?:declare|local|typeset)\s+-[A-Za-z]*A[A-Za-z]*\b"), "declare -A", "4.0"),
     (re.compile(r"\b(?:declare|local|typeset)\s+-[A-Za-z]*n[A-Za-z]*\b"), "declare -n", "4.3"),
-    (re.compile(r"\b(?:mapfile|readarray)\b"), "mapfile", "4.0"),
+    # command position only (line start, or after ; & | ( ) do then): "$mapfile" / mapfile.json are words
+    (re.compile(r"(?:^|[;|&()]|\b(?:do|then)\s+)\s*(?:mapfile|readarray)\b"), "mapfile", "4.0"),
     (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*[,^]"), "${var,,}", "4.0"),
     (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*@[A-Za-z]\}"), "${var@Q}", "4.4"),
     (re.compile(r"\|\&"), "|&", "4.0"),
     (re.compile(r"\&>>"), "&>>", "4.0"),
     (re.compile(r"\bcoproc\b"), "coproc", "4.0"),
-    (re.compile(r"\bshopt\b[^#]*\bglobstar\b"), "shopt -s globstar", "4.0"),
+    # only `shopt -s` SETS the 4.0 option; `shopt -q globstar` just asks and is safe on 3.2
+    (re.compile(r"\bshopt\b[^#]*\s-s\b[^#]*\bglobstar\b"), "shopt -s globstar", "4.0"),
 ]
 BASH4_VERSION = {construct: version for _, construct, version in BASH4_TABLE}  # derived
 BASH4_ONLY_MESSAGE = (
@@ -873,6 +879,7 @@ def _bash4_lines(content):
         if line.lstrip().startswith("#"):  # shebang line 1 lands here too
             continue
         bare = re.sub(r"'[^']*'", "''", line)  # 'declare -A' in prose is not code
+        bare = re.sub(r"(^|\s)#.*$", "", bare)  # trailing comment; ${#x} and $# keep their # (no space before it)
         for pattern, construct, _version in BASH4_TABLE:
             if pattern.search(bare):
                 lines.append((i, construct))
@@ -903,7 +910,10 @@ def python_floor_for(path: Path) -> Tuple[Tuple[int, int], Optional[str]]:
             continue
         m = PYPROJECT_REQUIRES_PYTHON.search(text)
         if m:
-            return (3, int(m.group(1))), None
+            minor = int(m.group(2))
+            if m.group(1) == ">":   # strictly greater than 3.N means at least 3.(N+1)
+                minor += 1
+            return (3, minor), None
     return DEFAULT_PYTHON_FLOOR, None
 
 
@@ -922,16 +932,17 @@ def _gated_import_lines(content: str, floor: Tuple[int, int]) -> List[Tuple[int,
             names = [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             names = [node.module + "." + a.name for a in node.names] + [node.module]
-        hit = None
+        hits = []
         for name in names:
             for mod, ver in GATED_MODULES.items():
                 if name == mod or name.startswith(mod + "."):
-                    hit = (mod, ver)
-                    break
-            if hit:
-                break
-        if hit and hit[1] > floor:
-            out.append((node.lineno, hit[0], "%d.%d" % hit[1]))
+                    hits.append((mod, ver))
+        if hits:
+            # the highest version wins (import tomllib, annotationlib at floor 3.11 -> 3.14);
+            # on a version tie the more specific (longer) module name wins
+            mod, ver = max(hits, key=lambda h: (h[1], len(h[0])))
+            if ver > floor:
+                out.append((node.lineno, mod, "%d.%d" % ver))
     return out
 
 
@@ -1026,7 +1037,7 @@ def builtin_findings(path, content, tool_name, session_id):
         for line in _stderr_pipe_lines(content):
             out.append((line, "STDERR-PIPE", STDERR_PIPE_MESSAGE))
         floor, env_error = python_floor_for(path)
-        if env_error and _note_once(session_id, "pyfloorenv"):
+        if env_error and (not session_id or _note_once(session_id, "pyfloorenv")):  # no id: show every time — the shared once-flag would hide it from every id-less session
             out.append((1, "GATED-IMPORT-ENV", env_error))   # file-level: an Edit far from L1 still shows it
         for line, module, version in _gated_import_lines(content, floor):
             out.append((line, "GATED-IMPORT",
@@ -1047,7 +1058,7 @@ def builtin_findings(path, content, tool_name, session_id):
         for line in _hardcoded_path_lines(content):
             out.append((line, "HARDCODED-PATH", HARDCODED_PATH_MESSAGE))
     budget, env_error = _skill_budget_words()
-    if env_error and _note_once(session_id, "skillbudgetenv"):
+    if env_error and (not session_id or _note_once(session_id, "skillbudgetenv")):  # no id: show every time — the shared once-flag would hide it from every id-less session
         out.append((1, "SKILL-BUDGET", env_error))
     if path.name == "SKILL.md":
         body = _skill_body_after_frontmatter(content)

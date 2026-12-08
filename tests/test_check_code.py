@@ -566,7 +566,8 @@ def test_gated_import_tomllib_module_top_is_flagged(tmp_path, monkeypatch):
     f = tmp_path / "m.py"
     f.write_text("import tomllib\n")
     _, out = hook(write_payload(f))
-    assert "GATED-IMPORT" in out and "L1" in out and "tomllib" in out and "3.11" in out
+    # exact lines: a bare "L1" is satisfied by ruff's L1 F401 (final review 2026-12-08)
+    assert re.findall(r"L(\d+) GATED-IMPORT", out) == ["1"] and "tomllib" in out and "3.11" in out
 
 
 def test_gated_import_from_form_is_flagged(tmp_path, monkeypatch):
@@ -574,7 +575,7 @@ def test_gated_import_from_form_is_flagged(tmp_path, monkeypatch):
     f = tmp_path / "m.py"
     f.write_text("from tomllib import loads\n")
     _, out = hook(write_payload(f))
-    assert "GATED-IMPORT" in out and "L1" in out and "tomllib" in out
+    assert re.findall(r"L(\d+) GATED-IMPORT", out) == ["1"] and "tomllib" in out
 
 
 def test_gated_import_dotted_compression_zstd_is_flagged(tmp_path, monkeypatch):
@@ -582,7 +583,7 @@ def test_gated_import_dotted_compression_zstd_is_flagged(tmp_path, monkeypatch):
     f = tmp_path / "m.py"
     f.write_text("from compression import zstd\n")
     _, out = hook(write_payload(f))
-    assert "GATED-IMPORT" in out and "compression.zstd" in out
+    assert re.findall(r"L(\d+) GATED-IMPORT", out) == ["1"] and "compression.zstd" in out
 
 
 def test_gated_import_in_try_except_stays_quiet(tmp_path, monkeypatch):
@@ -636,6 +637,19 @@ def test_gated_import_env_floor_invalid_reports_error_on_edit(tmp_path, monkeypa
     f.write_text("a = 1\n\nb = 2\nc = 3\ny = 2\n")
     _, out = hook(edit_payload(f, "y = 2", session="env-edit-far"))
     assert "CHECK_CODE_PYTHON_FLOOR" in out
+
+
+def test_gated_import_env_invalid_without_session_id_is_shown_every_time(tmp_path, monkeypatch):
+    # final review 2026-12-08: with no session_id the once-flag lived under the shared
+    # "nosession" key, so the first id-less session spent it for every later one
+    monkeypatch.setenv("CHECK_CODE_PYTHON_FLOOR", "banana")
+    f = tmp_path / "m.py"
+    f.write_text("x = 1\n")
+    payload = write_payload(f)
+    payload.pop("session_id", None)
+    _, first = hook(payload)
+    _, second = hook(payload)
+    assert "CHECK_CODE_PYTHON_FLOOR" in first and "CHECK_CODE_PYTHON_FLOOR" in second
 
 
 def test_gated_import_ordinary_stdlib_stays_quiet(tmp_path, monkeypatch):
@@ -752,7 +766,7 @@ def test_silent_stderr_local_variant_is_flagged(tmp_path):
     f = tmp_path / "a.sh"
     f.write_text("#!/bin/bash\nf() {\n  local X=$(cmd 2>/dev/null) || X=\n}\n")
     _, out = hook(write_payload(f))
-    assert "SILENT-STDERR" in out and "L3" in out
+    assert re.findall(r"L(\d+) SILENT-STDERR", out) == ["3"]   # a bare "L3" matches shellcheck's own L3
 
 
 def test_silent_stderr_nonempty_fallback_stays_quiet(tmp_path):

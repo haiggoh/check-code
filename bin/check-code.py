@@ -1037,7 +1037,7 @@ def builtin_findings(path, content, tool_name, session_id):
         for line in _stderr_pipe_lines(content):
             out.append((line, "STDERR-PIPE", STDERR_PIPE_MESSAGE))
         floor, env_error = python_floor_for(path)
-        if env_error and _note_once(session_id, "pyfloorenv"):
+        if env_error and (not session_id or _note_once(session_id, "pyfloorenv")):  # no id: show every time — the shared once-flag would hide it from every id-less session
             out.append((1, "GATED-IMPORT-ENV", env_error))   # file-level: an Edit far from L1 still shows it
         for line, module, version in _gated_import_lines(content, floor):
             out.append((line, "GATED-IMPORT",
@@ -1058,7 +1058,7 @@ def builtin_findings(path, content, tool_name, session_id):
         for line in _hardcoded_path_lines(content):
             out.append((line, "HARDCODED-PATH", HARDCODED_PATH_MESSAGE))
     budget, env_error = _skill_budget_words()
-    if env_error and _note_once(session_id, "skillbudgetenv"):
+    if env_error and (not session_id or _note_once(session_id, "skillbudgetenv")):  # no id: show every time — the shared once-flag would hide it from every id-less session
         out.append((1, "SKILL-BUDGET", env_error))
     if path.name == "SKILL.md":
         body = _skill_body_after_frontmatter(content)
