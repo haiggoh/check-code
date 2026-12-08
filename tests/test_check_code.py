@@ -638,6 +638,89 @@ def test_gated_import_cost_tracker_regression(tmp_path, monkeypatch):
     assert "GATED-IMPORT" in out and "L9" in out and "tomllib" in out
 
 
+# ---------------------------------------------------------------- built-in checks: silent-stderr
+
+# verbatim lines from cost-tracker v0.26.2 bin/statusline-render.sh (537 and 552),
+# re-verified 2026-12-08 against `git show v0.26.2:bin/statusline-render.sh` in that repo
+SILENT_STDERR_537 = 'JSON_OUT=$(python3 "$CT_BIN" statusline --fast --json 2>/dev/null) || JSON_OUT='
+SILENT_STDERR_552 = ("TODAY_SEG=$(printf '%s' \"$INPUT\" | python3 \"$CT_BIN\" statusline --fast"
+                     " --payload - 2>/dev/null | head -1) || TODAY_SEG=")
+
+
+def test_silent_stderr_cost_tracker_537_is_flagged(tmp_path):
+    f = tmp_path / "render.sh"
+    f.write_text("#!/bin/bash\n" + SILENT_STDERR_537 + "\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" in out and "L2" in out and "advisory:" in out
+
+
+def test_silent_stderr_cost_tracker_552_is_flagged(tmp_path):
+    # the redirect sits mid-pipeline inside the substitution
+    f = tmp_path / "render.sh"
+    f.write_text("#!/bin/bash\n" + SILENT_STDERR_552 + "\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" in out and "L2" in out
+
+
+def test_silent_stderr_empty_quotes_variant_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/sh\nX=$(cmd 2>/dev/null) || X=\"\"\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" in out and "L2" in out
+
+
+def test_silent_stderr_local_variant_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nf() {\n  local X=$(cmd 2>/dev/null) || X=\n}\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" in out and "L3" in out
+
+
+def test_silent_stderr_nonempty_fallback_stays_quiet(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nX=$(cmd 2>/dev/null) || X=0\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" not in out
+
+
+def test_silent_stderr_true_inside_substitution_stays_quiet(tmp_path):
+    # the optional-value idiom: the substitution itself cannot fail
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nv=$(git rev-parse HEAD 2>/dev/null || true) || v=\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" not in out
+
+
+def test_silent_stderr_redirect_to_file_stays_quiet(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nX=$(cmd 2>\"$err\") || X=\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" not in out
+
+
+def test_silent_stderr_no_redirect_stays_quiet(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nX=$(cmd) || X=\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" not in out
+
+
+def test_silent_stderr_python_file_stays_quiet(tmp_path):
+    # not valid Python, so ast-based rules stay quiet too — this line WOULD match the
+    # SILENT-STDERR shape if the rule ran on .py files; the extension gate must block it
+    f = tmp_path / "m.py"
+    f.write_text("x=$(cmd 2>/dev/null) || x=\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" not in out
+
+
+def test_silent_stderr_untouched_line_stays_quiet(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nX=$(cmd 2>/dev/null) || X=\na=1\nb=2\nc=3\ny=2\n")
+    _, out = hook(edit_payload(f, "y=2"))
+    assert "SILENT-STDERR" not in out
+
+
 # ---------------------------------------------------------------- built-in checks: no --help
 
 def test_write_new_shell_script_without_help_is_flagged(tmp_path):
