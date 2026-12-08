@@ -20,18 +20,34 @@
   running brew's bash; write a 3.2 form or a zsh/Python script. Each table row is proven
   against the real 3.2 by `test_bash4_real_bash32_agrees`.
 - All three are touched-lines-only, never blocking, one message constant per rule, and
-  3.9-clean (regex for `requires-python`, never `tomllib`). Full suite 276 passed; the
-  test file also passes under a real Python 3.9 (243 passed).
+  3.9-clean (regex for `requires-python`, never `tomllib`). Full suite 292 passed (with the QC
+  and final-review tests); the test file also passes under a real Python 3.9.25 (259 passed).
 
 ### Fixed — M3 QC (2026-12-08)
 - An invalid `CHECK_CODE_PYTHON_FLOOR` was reported on line 1 under a range-filtered code, so an
   Edit far from line 1 never showed it (and the once-per-session notice was already spent). It is
-  now the file-level `GATED-IMPORT-ENV`, shown on every edit until noticed.
+  now the file-level `GATED-IMPORT-ENV`, shown once per session on the first Python edit
+  (every time when the hook gets no session id).
 - `check-code.py doctor` names all three floor checks (it listed only GATED-IMPORT).
 - Tests: the cost-tracker regression asserts the exact GATED-IMPORT lines (`["9"]`) — the old
   `"L9" in out` was satisfied by ruff's `L9 F401`, and the 10-finding output cap hid a widened
   match; a planted stdlib negative (`json`, `os`, `pathlib`). Mutation `GATED_MODULES += json`
   turns both RED.
+
+### Fixed — final review (2026-12-08)
+- README: the SILENT-STDERR and BASH4-ONLY table rows broke on GitHub (GFM splits cells on `|`
+  even inside backticks) — the pipes are escaped.
+- BASH4-ONLY no longer fires on a trailing comment (`… # bash 3.2: no mapfile`), on `mapfile` as
+  a plain word (`"$mapfile"`, `mapfile.json`), or on the safe query `shopt -q globstar`; it still
+  fires on `declare -A m  # map` and keeps `${#x}` / `$#`.
+- GATED-IMPORT: the highest-version module on a line wins (`import tomllib, annotationlib` at
+  floor 3.11 → 3.14); the whole `compression` package is 3.14; `requires-python` is read from
+  line start only (a commented-out one no longer sets the floor) and understands `~=3.N` and `>3.N`.
+- The invalid-floor notice is shown every time when the hook gets no session id (the shared
+  "nosession" once-flag hid it from every id-less session); same for the SKILL-BUDGET env notice.
+- The plugin description counts eight built-in checks. Positive tests assert the exact reporting
+  lines (a bare "L1" was met by ruff's / shellcheck's own findings) — a line-shift mutation now
+  turns them RED.
 
 ## [0.6.3] — 2026-12-01
 
