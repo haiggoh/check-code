@@ -536,6 +536,108 @@ def test_broken_python_file_does_not_crash_the_builtin(tmp_path):
     assert code == 0 and "STDERR-PIPE" not in out
 
 
+# ---------------------------------------------------------------- built-in checks: gated-import
+
+# verbatim module-top import block of cost-tracker v0.26.2 bin/shared_costs.py (lines 9-19;
+# the plan named bin/cost-tracker, but at v0.26.2 the tomllib import is shared_costs.py:17)
+COST_TRACKER_IMPORTS = (
+    "import hashlib\n"
+    "import json\n"
+    "import math\n"
+    "import os\n"
+    "import pathlib\n"
+    "import re\n"
+    "import sqlite3\n"
+    "import time\n"
+    "import tomllib\n"
+    "from datetime import datetime, timezone\n"
+    "from urllib.parse import urlparse\n"
+)
+
+
+def test_gated_import_tomllib_module_top_is_flagged(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = tmp_path / "m.py"
+    f.write_text("import tomllib\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" in out and "L1" in out and "tomllib" in out and "3.11" in out
+
+
+def test_gated_import_from_form_is_flagged(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = tmp_path / "m.py"
+    f.write_text("from tomllib import loads\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" in out and "L1" in out and "tomllib" in out
+
+
+def test_gated_import_dotted_compression_zstd_is_flagged(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = tmp_path / "m.py"
+    f.write_text("from compression import zstd\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" in out and "compression.zstd" in out
+
+
+def test_gated_import_in_try_except_stays_quiet(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = tmp_path / "m.py"
+    f.write_text("try:\n    import tomllib\nexcept ImportError:\n    tomllib = None\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" not in out
+
+
+def test_gated_import_under_version_if_stays_quiet(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = tmp_path / "m.py"
+    f.write_text("import sys\nif sys.version_info >= (3, 11):\n    import tomllib\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" not in out
+
+
+def test_gated_import_inside_function_stays_quiet(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = tmp_path / "m.py"
+    f.write_text("def load():\n    import tomllib\n    return tomllib\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" not in out
+
+
+def test_gated_import_floor_from_pyproject_311_stays_quiet(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nrequires-python = ">=3.11"\n')
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    f = pkg / "m.py"
+    f.write_text("import tomllib\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" not in out
+
+
+def test_gated_import_env_floor_invalid_reports_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHECK_CODE_PYTHON_FLOOR", "banana")
+    f = tmp_path / "m.py"
+    f.write_text("x = 1\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" in out and "CHECK_CODE_PYTHON_FLOOR" in out
+
+
+def test_gated_import_untouched_line_stays_quiet(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = tmp_path / "m.py"
+    f.write_text("import tomllib\n\na = 1\nb = 2\nc = 3\ny = 2\n")
+    _, out = hook(edit_payload(f, "y = 2"))
+    assert "GATED-IMPORT" not in out
+
+
+def test_gated_import_cost_tracker_regression(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = tmp_path / "shared_costs.py"
+    f.write_text(COST_TRACKER_IMPORTS)
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" in out and "L9" in out and "tomllib" in out
+
+
 # ---------------------------------------------------------------- built-in checks: no --help
 
 def test_write_new_shell_script_without_help_is_flagged(tmp_path):

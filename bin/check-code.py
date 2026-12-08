@@ -20,6 +20,7 @@ import textwrap
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import List, Optional, Tuple
 
 VERSION = "0.6.3"  # also in .claude-plugin/plugin.json and CHANGELOG.md
 MAX_FINDINGS = 10
@@ -462,6 +463,9 @@ setup (the preferred way to get them):
   The chosen tier is recorded in $CHECK_CODE_HOME/config.json ("setup --help" has the details).
 built-in checks (always on, no linter needed):
   STDERR-PIPE  python Popen/call/check_call with stderr=PIPE that nothing in the file drains
+  GATED-IMPORT python module-top import of a module newer than the repo's Python floor
+               (CHECK_CODE_PYTHON_FLOOR, else the nearest pyproject.toml requires-python,
+               else 3.9) — import it lazily inside the feature, with a fallback chain
   NO-HELP      a Write of a new script file with no argument parsing / --help handling
   HARDCODED-PATH  a literal /Users/<name>/ home, ClaudeWorkspace/<name> checkout, or
                plugin-cache VERSION path on a touched line — use ~/…, $HOME/… or an env
@@ -677,6 +681,12 @@ HARDCODED_PATH_MESSAGE = (
     "file format demands it), take the location from an env override or a self-discovery "
     "helper, and never pin a plugin-cache VERSION path — resolve the newest at call time.")
 
+GATED_IMPORT_MESSAGE = (
+    "module-top import of %s needs Python %s, but this repo's floor is %s: on an older "
+    "interpreter the WHOLE module fails to import, not just the feature that uses it. "
+    "Import it lazily inside that feature instead, with a fallback chain (stdlib -> a "
+    "vendored pinned copy -> feature off, with a visible reason).")
+
 SKILL_BUDGET_MESSAGE = (
     "SKILL.md body is %d words (budget %d): skills stay lean — keep imperative rules and "
     "steps; move incidents, rationale, worked examples to references/ or docs/.")
@@ -694,6 +704,19 @@ FIXTURE_MARKERS = ("$TMP", "tmp_path", "TMPDIR", "tempfile")
 MENU_NAV = re.compile(r"(?:print|echo|_box).*?\b\d\)\s*(?:Exit|Quit|Back|Cancel)\b")
 DEFAULT_SKILL_BUDGET_WORDS = 1500
 FILE_LEVEL_CODES = {"NO-HELP", "SKILL-BUDGET"}  # whole-file properties: never range-filtered
+
+# GATED-IMPORT: stdlib modules that only exist above a given Python version ("Added in
+# version" notes on docs.python.org, re-checked 2026-12-08). A module-TOP import of one
+# of these fails the whole file on an older interpreter, not just the feature using it.
+GATED_MODULES = {
+    "tomllib": (3, 11),
+    "wsgiref.types": (3, 11),
+    "annotationlib": (3, 14),
+    "compression.zstd": (3, 14),
+    "string.templatelib": (3, 14),
+}
+DEFAULT_PYTHON_FLOOR = (3, 9)   # the CLT floor: what /usr/bin/python3 ships on macOS
+PYPROJECT_REQUIRES_PYTHON = re.compile(r"requires-python\s*=\s*[\"'][^\"']*>=\s*3\.(\d+)")
 
 
 def _dotted(func):
@@ -776,6 +799,61 @@ def _stderr_pipe_lines(content):
                 continue
         lines.append(node.lineno)
     return lines
+
+
+def python_floor_for(path: Path) -> Tuple[Tuple[int, int], Optional[str]]:
+    """(floor, env_error): CHECK_CODE_PYTHON_FLOOR wins; else the nearest upward
+    pyproject.toml whose requires-python matches >=3.N; else the CLT default (3, 9).
+    The pyproject is read with a regex, never tomllib — this hook itself must run on 3.9."""
+    raw = os.environ.get("CHECK_CODE_PYTHON_FLOOR")
+    if raw:
+        m = re.match(r"^(\d+)\.(\d+)$", raw.strip())
+        if m:
+            return (int(m.group(1)), int(m.group(2))), None
+        return DEFAULT_PYTHON_FLOOR, (
+            "CHECK_CODE_PYTHON_FLOOR=%r is not a version like \"3.9\" -- using floor %d.%d"
+            % (raw, DEFAULT_PYTHON_FLOOR[0], DEFAULT_PYTHON_FLOOR[1]))
+    folder = Path(path).parent
+    for candidate in [folder, *folder.parents]:
+        pp = candidate / "pyproject.toml"
+        if not pp.is_file():
+            continue
+        try:
+            text = pp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = PYPROJECT_REQUIRES_PYTHON.search(text)
+        if m:
+            return (3, int(m.group(1))), None
+    return DEFAULT_PYTHON_FLOOR, None
+
+
+def _gated_import_lines(content: str, floor: Tuple[int, int]) -> List[Tuple[int, str, str]]:
+    """(line, module, version) for MODULE-TOP imports of modules newer than floor.
+    Only direct children of tree.body count — an import inside try/if/def is the
+    lazy-import fix already. SyntaxError -> []."""
+    try:
+        tree = ast.parse(content)
+    except (SyntaxError, ValueError):
+        return []
+    out = []
+    for node in tree.body:
+        names = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names = [node.module + "." + a.name for a in node.names] + [node.module]
+        hit = None
+        for name in names:
+            for mod, ver in GATED_MODULES.items():
+                if name == mod or name.startswith(mod + "."):
+                    hit = (mod, ver)
+                    break
+            if hit:
+                break
+        if hit and hit[1] > floor:
+            out.append((node.lineno, hit[0], "%d.%d" % hit[1]))
+    return out
 
 
 def _not_meant_to_run(path, content):
@@ -868,6 +946,12 @@ def builtin_findings(path, content, tool_name, session_id):
     if path.suffix.lstrip(".").lower() == "py" or "python" in shebang:
         for line in _stderr_pipe_lines(content):
             out.append((line, "STDERR-PIPE", STDERR_PIPE_MESSAGE))
+        floor, env_error = python_floor_for(path)
+        if env_error and _note_once(session_id, "pyfloorenv"):
+            out.append((1, "GATED-IMPORT", env_error))
+        for line, module, version in _gated_import_lines(content, floor):
+            out.append((line, "GATED-IMPORT",
+                        GATED_IMPORT_MESSAGE % (module, version, "%d.%d" % floor)))
     if (tool_name == "Write" and _is_new_script(path, content, shebang)
             and not any(signal in content for signal in HELP_SIGNALS)
             and _note_once(session_id, "nohelp:" + str(path))):
@@ -1689,8 +1773,9 @@ def cmd_doctor(_args):
         print("%-11s %-8s %s" % (linter["id"], linter["language"], note))
     local = config_home() / "linters.local.json"
     print("local config: %s" % (local if local.exists() else "none (%s)" % local))
-    print("built-in checks (always on): STDERR-PIPE (python), NO-HELP (new script files), "
-          "HARDCODED-PATH (committed paths), SKILL-BUDGET (SKILL.md size), MENU-NAV (menu grammar)")
+    print("built-in checks (always on): STDERR-PIPE (python), GATED-IMPORT (python, floor), "
+          "NO-HELP (new script files), HARDCODED-PATH (committed paths), SKILL-BUDGET (SKILL.md "
+          "size), MENU-NAV (menu grammar)")
     if missing == len(linters):
         print("check-code is reduced to its built-in checks: no external linter installed.")
     return 1 if missing == len(linters) else 0
