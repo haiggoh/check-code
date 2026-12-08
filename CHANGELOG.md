@@ -23,6 +23,16 @@
   3.9-clean (regex for `requires-python`, never `tomllib`). Full suite 276 passed; the
   test file also passes under a real Python 3.9 (243 passed).
 
+### Fixed — M3 QC (2026-12-08)
+- An invalid `CHECK_CODE_PYTHON_FLOOR` was reported on line 1 under a range-filtered code, so an
+  Edit far from line 1 never showed it (and the once-per-session notice was already spent). It is
+  now the file-level `GATED-IMPORT-ENV`, shown on every edit until noticed.
+- `check-code.py doctor` names all three floor checks (it listed only GATED-IMPORT).
+- Tests: the cost-tracker regression asserts the exact GATED-IMPORT lines (`["9"]`) — the old
+  `"L9" in out` was satisfied by ruff's `L9 F401`, and the 10-finding output cap hid a widened
+  match; a planted stdlib negative (`json`, `os`, `pathlib`). Mutation `GATED_MODULES += json`
+  turns both RED.
+
 ## [0.6.3] — 2026-12-01
 
 ### Internal — test bootstrap is pyright-clean (waypoint `check-code-pyright-advisories`)

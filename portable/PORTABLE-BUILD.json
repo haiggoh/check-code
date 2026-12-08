@@ -78,13 +78,13 @@
   "files": {
     ".claude-plugin/plugin.json": "43f6c3a7c46c96283aaa028a88a31dfd763130c171c72b47addc97c839a37d69",
     "hooks/hooks.json": "71970c98eb3f5e379b8ef4b63ead7cda896c23d03aae6f6b5c7005c9afee032a",
-    "scripts/check-code.py": "78989c492ce32bb15936dd4aff5ccff4ba7b8347fc3134cdf42bcbde39966c06",
+    "scripts/check-code.py": "24d4ed7aaaaa0fcdd04ce6074f9fbb0ef33e70aa6da5367901177d5477912350",
     "scripts/probe/bad.ts": "3627cf2be833dec13811eeb86adfc50c78fdb1179de4d421686237d8ca087b57",
     "scripts/tslsp-lint.py": "2cabd1148a698ad0927b19ff5e684dfa0d072b2946a042f486f1ead09cae53d9",
     "skills/check-code/SKILL.md": "9f546487e86682afb60da54cd606f70d4d1e2a7db048a0460fa536eb1dc80288"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "fe736ce5442d977b8af89fb954eeacfc6301ae19",
+  "source_commit": "28eb3ad81c4f2fac9f45d861f916a5428e8f9d52",
   "source_repo": "haiggoh/check-code",
   "transform_version": "1"
 }

@@ -716,7 +716,7 @@ HOME_PATH = re.compile(r"/Users/(?!Shared/)[A-Za-z0-9_.-]+/")
 FIXTURE_MARKERS = ("$TMP", "tmp_path", "TMPDIR", "tempfile")
 MENU_NAV = re.compile(r"(?:print|echo|_box).*?\b\d\)\s*(?:Exit|Quit|Back|Cancel)\b")
 DEFAULT_SKILL_BUDGET_WORDS = 1500
-FILE_LEVEL_CODES = {"NO-HELP", "SKILL-BUDGET"}  # whole-file properties: never range-filtered
+FILE_LEVEL_CODES = {"NO-HELP", "SKILL-BUDGET", "GATED-IMPORT-ENV"}  # whole-file properties: never range-filtered
 
 # GATED-IMPORT: stdlib modules that only exist above a given Python version ("Added in
 # version" notes on docs.python.org, re-checked 2026-12-08). A module-TOP import of one
@@ -1027,7 +1027,7 @@ def builtin_findings(path, content, tool_name, session_id):
             out.append((line, "STDERR-PIPE", STDERR_PIPE_MESSAGE))
         floor, env_error = python_floor_for(path)
         if env_error and _note_once(session_id, "pyfloorenv"):
-            out.append((1, "GATED-IMPORT", env_error))
+            out.append((1, "GATED-IMPORT-ENV", env_error))   # file-level: an Edit far from L1 still shows it
         for line, module, version in _gated_import_lines(content, floor):
             out.append((line, "GATED-IMPORT",
                         GATED_IMPORT_MESSAGE % (module, version, "%d.%d" % floor)))
@@ -1861,6 +1861,7 @@ def cmd_doctor(_args):
     local = config_home() / "linters.local.json"
     print("local config: %s" % (local if local.exists() else "none (%s)" % local))
     print("built-in checks (always on): STDERR-PIPE (python), GATED-IMPORT (python, floor), "
+          "SILENT-STDERR (shell, advisory), BASH4-ONLY (shell, bash 3.2 floor), "
           "NO-HELP (new script files), HARDCODED-PATH (committed paths), SKILL-BUDGET (SKILL.md "
           "size), MENU-NAV (menu grammar)")
     if missing == len(linters):

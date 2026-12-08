@@ -385,6 +385,12 @@ def test_doctor_lists_builtins():
     assert "ruff" in r.stdout and "shellcheck" in r.stdout
 
 
+def test_doctor_lists_the_floor_checks():
+    r = cli("doctor")
+    for code in ("GATED-IMPORT", "SILENT-STDERR", "BASH4-ONLY"):
+        assert code in r.stdout, code
+
+
 def test_doctor_marks_probe_broken_linter_as_not_functional(monkeypatch, capsys):
     """0.5.1 deferred minor: doctor must not call a present-but-broken linter "installed" —
     the probe decides (same rule as sync/setup)."""
@@ -622,6 +628,25 @@ def test_gated_import_env_floor_invalid_reports_error(tmp_path, monkeypatch):
     assert "GATED-IMPORT" in out and "CHECK_CODE_PYTHON_FLOOR" in out
 
 
+def test_gated_import_env_floor_invalid_reports_error_on_edit(tmp_path, monkeypatch):
+    # M3 QC 2026-12-08: the env error sat on line 1 under a range-filtered code, so an Edit far
+    # from line 1 dropped it — after _note_once had already spent the session's one notice.
+    monkeypatch.setenv("CHECK_CODE_PYTHON_FLOOR", "banana")
+    f = tmp_path / "m.py"
+    f.write_text("a = 1\n\nb = 2\nc = 3\ny = 2\n")
+    _, out = hook(edit_payload(f, "y = 2", session="env-edit-far"))
+    assert "CHECK_CODE_PYTHON_FLOOR" in out
+
+
+def test_gated_import_ordinary_stdlib_stays_quiet(tmp_path, monkeypatch):
+    # planted negative: a widened GATED_MODULES (e.g. json) must turn this RED
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = tmp_path / "m.py"
+    f.write_text("import json\nimport os\nfrom pathlib import Path\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" not in out
+
+
 def test_gated_import_untouched_line_stays_quiet(tmp_path, monkeypatch):
     monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
     f = tmp_path / "m.py"
@@ -636,6 +661,9 @@ def test_gated_import_cost_tracker_regression(tmp_path, monkeypatch):
     f.write_text(COST_TRACKER_IMPORTS)
     _, out = hook(write_payload(f))
     assert "GATED-IMPORT" in out and "L9" in out and "tomllib" in out
+    # exactly L9 — not a count, and not a bare "L9" (ruff's L9 F401 satisfies that): the output caps
+    # at 10 findings, so a widened match on L2 (json) pushes L9's GATED-IMPORT out of view
+    assert re.findall(r"L(\d+) GATED-IMPORT", out) == ["9"]
 
 
 # ---------------------------------------------------------------- built-in checks: silent-stderr
