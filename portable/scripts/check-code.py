@@ -687,6 +687,12 @@ GATED_IMPORT_MESSAGE = (
     "Import it lazily inside that feature instead, with a fallback chain (stdlib -> a "
     "vendored pinned copy -> feature off, with a visible reason).")
 
+SILENT_STDERR_MESSAGE = (
+    "advisory: NAME=$(… 2>/dev/null …) || NAME= throws away the command's own failure "
+    "reason AND falls back to empty, so when the command fails the output goes blank with "
+    "no reason anywhere. Keep stderr, e.g. out=$(cmd 2>\"$err\") || { out=; "
+    "reason=$(head -1 \"$err\"); }, and show the reason when the fallback is taken.")
+
 SKILL_BUDGET_MESSAGE = (
     "SKILL.md body is %d words (budget %d): skills stay lean — keep imperative rules and "
     "steps; move incidents, rationale, worked examples to references/ or docs/.")
@@ -798,6 +804,33 @@ def _stderr_pipe_lines(content):
             if name and _stderr_reads_or_hidden(tree, name):
                 continue
         lines.append(node.lineno)
+    return lines
+
+
+# SILENT-STDERR: one shape, narrow on purpose — an assignment whose substitution silences
+# stderr AND whose fallback outside the substitution is EMPTY. Non-empty fallbacks, `|| true`
+# inside the substitution, and redirects to a file are all fine and must stay quiet.
+SILENT_STDERR_RE = re.compile(
+    r"^\s*(?:local\s+)?([A-Za-z_][A-Za-z0-9_]*)=\$\((.*)\)\s*\|\|\s*\1=\s*(?:\"\"|'')?"
+    r"\s*(?:$|[;&}#])")
+SHELL_SHEBANG = re.compile(r"\b(?:ba|z)?sh\b")
+
+
+def _silent_stderr_lines(content):
+    """Line numbers of `NAME=$(… 2>/dev/null …) || NAME=` with an empty fallback. A regex,
+    not a parser: shell has no AST and the redirect may sit mid-pipeline inside the
+    substitution (greedy `.*` ends at the last `)` before `||`)."""
+    lines = []
+    for i, line in enumerate(content.splitlines(), 1):
+        m = SILENT_STDERR_RE.match(line)
+        if not m:
+            continue
+        inside = m.group(2)
+        if "2>/dev/null" not in inside:  # redirect to a file, or none: not this shape
+            continue
+        if re.search(r"\|\|\s*true\b", inside):  # the optional-value idiom cannot fail
+            continue
+        lines.append(i)
     return lines
 
 
@@ -952,6 +985,10 @@ def builtin_findings(path, content, tool_name, session_id):
         for line, module, version in _gated_import_lines(content, floor):
             out.append((line, "GATED-IMPORT",
                         GATED_IMPORT_MESSAGE % (module, version, "%d.%d" % floor)))
+    ext = path.suffix.lstrip(".").lower()
+    if ext in ("sh", "bash", "zsh") or SHELL_SHEBANG.search(shebang):
+        for line in _silent_stderr_lines(content):
+            out.append((line, "SILENT-STDERR", SILENT_STDERR_MESSAGE))
     if (tool_name == "Write" and _is_new_script(path, content, shebang)
             and not any(signal in content for signal in HELP_SIGNALS)
             and _note_once(session_id, "nohelp:" + str(path))):

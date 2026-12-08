@@ -705,6 +705,14 @@ def test_silent_stderr_no_redirect_stays_quiet(tmp_path):
     assert "SILENT-STDERR" not in out
 
 
+def test_silent_stderr_no_fallback_stays_quiet(tmp_path):
+    # no `|| NAME=` after the substitution: nothing falls back to empty, nothing to advise
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nX=$(cmd 2>/dev/null)\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" not in out
+
+
 def test_silent_stderr_python_file_stays_quiet(tmp_path):
     # not valid Python, so ast-based rules stay quiet too — this line WOULD match the
     # SILENT-STDERR shape if the rule ran on .py files; the extension gate must block it
