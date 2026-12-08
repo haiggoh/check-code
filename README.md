@@ -108,11 +108,14 @@ counts as failed), records the per-id result, and the next session's `sync` repo
 
 ## Built-in checks
 
-Five checks ship inside the hook itself — no linter needed, nothing to install:
+Eight checks ship inside the hook itself — no linter needed, nothing to install:
 
 | Code | Fires on | What it tells you |
 |---|---|---|
 | `STDERR-PIPE` | a Python `Popen`/`call`/`check_call` on a touched line with `stderr=PIPE` that nothing in the file drains | an unread stderr pipe deadlocks the child once ~64KB of output accumulates: read it (`communicate()`, a stderr reader) or sink it (`DEVNULL`, a log file) |
+| `GATED-IMPORT` | a module-top `import`/`from` of a stdlib module newer than the repo's Python floor (`CHECK_CODE_PYTHON_FLOOR`, else the nearest `pyproject.toml` `requires-python`, else 3.9) | a module-top import fails the WHOLE module on an older interpreter: import it lazily inside the feature, with a fallback chain (stdlib → vendored pinned copy → feature off with a visible reason) |
+| `SILENT-STDERR` | a shell `NAME=$(… 2>/dev/null …) || NAME=` with an empty fallback on a touched line (advisory) | the substitution throws away the command's failure reason AND falls back to empty, so a failure leaves blank output with no reason anywhere: keep stderr (`2>"$err"`) and show it when the fallback is taken |
+| `BASH4-ONLY` | a bash-4.x construct in a file whose shebang names `bash` (`declare -A`, `mapfile`, `${x,,}`, `|&`, `&>>`, `coproc`, `declare -n`, `${x@Q}`, `shopt -s globstar`) | `/bin/bash` on macOS is 3.2, so the script breaks for anyone not running brew's bash: write a 3.2 form (parallel indexed arrays, `tr`) or use zsh/Python |
 | `NO-HELP` | a `Write` of a new script file (a shebang, or `.py` with a `__main__` guard) that shows no argument-parsing signal | if it takes arguments, parse them, support `--help`, and verify by *running* `<script> --help` — a source grep proves nothing in either direction |
 | `HARDCODED-PATH` | a touched line in a file inside a git repo carrying a literal `/Users/<name>/` home path, a `ClaudeWorkspace/<name>` checkout path, or a pinned plugin-cache VERSION path | machine-specific paths in committed content are wrong for every other reader: use `~/…`/`$HOME/…`, an env override, or a self-discovery helper. `$TMP`-built fixture lines and CHANGELOGs are exempt |
 | `SKILL-BUDGET` | a `SKILL.md` whose body after frontmatter exceeds 1500 words (`CHECK_CODE_SKILL_BUDGET_WORDS` overrides) | skills stay lean: imperative rules and steps in the body; incidents, rationale and worked examples move to `references/` or `docs/`. Once per file per session |

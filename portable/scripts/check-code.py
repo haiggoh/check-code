@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-VERSION = "0.6.3"  # also in .claude-plugin/plugin.json and CHANGELOG.md
+VERSION = "0.7.0"  # also in .claude-plugin/plugin.json and CHANGELOG.md
 MAX_FINDINGS = 10
 MARGIN = 2              # lines of context around an edit that still count as touched
 LINT_TIMEOUT = 10       # seconds per linter run
@@ -466,6 +466,13 @@ built-in checks (always on, no linter needed):
   GATED-IMPORT python module-top import of a module newer than the repo's Python floor
                (CHECK_CODE_PYTHON_FLOOR, else the nearest pyproject.toml requires-python,
                else 3.9) — import it lazily inside the feature, with a fallback chain
+  SILENT-STDERR shell NAME=$(… 2>/dev/null …) || NAME= — advisory: the substitution throws
+               away the command's failure reason AND the fallback is empty, so a failure
+               leaves the output blank with no reason anywhere; keep stderr (2>"$err")
+               and show it when the fallback is taken
+  BASH4-ONLY    a bash-shebang script using a bash 4.x construct (declare -A, mapfile,
+               ${x,,}/${x^^}, |&, &>>, coproc, declare -n, ${x@Q}, shopt -s globstar):
+               /bin/bash on macOS is 3.2 — write a 3.2 form or use zsh/Python
   NO-HELP      a Write of a new script file with no argument parsing / --help handling
   HARDCODED-PATH  a literal /Users/<name>/ home, ClaudeWorkspace/<name> checkout, or
                plugin-cache VERSION path on a touched line — use ~/…, $HOME/… or an env
@@ -834,6 +841,45 @@ def _silent_stderr_lines(content):
     return lines
 
 
+# BASH4-ONLY: constructs that need bash 4.x while /bin/bash on macOS is 3.2. It applies
+# ONLY to files whose shebang names bash — zsh spells these its own way, /bin/sh is POSIX,
+# and a shebangless file is not claimed to be bash at all. Comment lines and single-quoted
+# strings are skipped, to keep false positives down.
+BASH4_TABLE = [
+    (re.compile(r"\b(?:declare|local|typeset)\s+-[A-Za-z]*A[A-Za-z]*\b"), "declare -A", "4.0"),
+    (re.compile(r"\b(?:declare|local|typeset)\s+-[A-Za-z]*n[A-Za-z]*\b"), "declare -n", "4.3"),
+    (re.compile(r"\b(?:mapfile|readarray)\b"), "mapfile", "4.0"),
+    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*[,^]"), "${var,,}", "4.0"),
+    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*@[A-Za-z]\}"), "${var@Q}", "4.4"),
+    (re.compile(r"\|\&"), "|&", "4.0"),
+    (re.compile(r"\&>>"), "&>>", "4.0"),
+    (re.compile(r"\bcoproc\b"), "coproc", "4.0"),
+    (re.compile(r"\bshopt\b[^#]*\bglobstar\b"), "shopt -s globstar", "4.0"),
+]
+BASH4_VERSION = {construct: version for _, construct, version in BASH4_TABLE}  # derived
+BASH4_ONLY_MESSAGE = (
+    "%s needs bash %s, but /bin/bash on macOS is 3.2, so the script breaks for anyone "
+    "not running brew's bash. Fix it with a 3.2 form (parallel indexed arrays or a case "
+    "statement instead of declare -A; tr instead of ${x,,}), or write the script in zsh "
+    "or Python.")
+BASH_SHEBANG = re.compile(r"^#!.*\bbash\b")
+
+
+def _bash4_lines(content):
+    """(line, construct) for bash-4-only constructs in a bash script. A regex table, not a
+    parser; each row is proven against the real 3.2 by test_bash4_real_bash32_agrees."""
+    lines = []
+    for i, line in enumerate(content.splitlines(), 1):
+        if line.lstrip().startswith("#"):  # shebang line 1 lands here too
+            continue
+        bare = re.sub(r"'[^']*'", "''", line)  # 'declare -A' in prose is not code
+        for pattern, construct, _version in BASH4_TABLE:
+            if pattern.search(bare):
+                lines.append((i, construct))
+                break
+    return lines
+
+
 def python_floor_for(path: Path) -> Tuple[Tuple[int, int], Optional[str]]:
     """(floor, env_error): CHECK_CODE_PYTHON_FLOOR wins; else the nearest upward
     pyproject.toml whose requires-python matches >=3.N; else the CLT default (3, 9).
@@ -989,6 +1035,10 @@ def builtin_findings(path, content, tool_name, session_id):
     if ext in ("sh", "bash", "zsh") or SHELL_SHEBANG.search(shebang):
         for line in _silent_stderr_lines(content):
             out.append((line, "SILENT-STDERR", SILENT_STDERR_MESSAGE))
+    if BASH_SHEBANG.search(shebang):
+        for line, construct in _bash4_lines(content):
+            out.append((line, "BASH4-ONLY",
+                        BASH4_ONLY_MESSAGE % (construct, BASH4_VERSION[construct])))
     if (tool_name == "Write" and _is_new_script(path, content, shebang)
             and not any(signal in content for signal in HELP_SIGNALS)
             and _note_once(session_id, "nohelp:" + str(path))):

@@ -729,6 +729,129 @@ def test_silent_stderr_untouched_line_stays_quiet(tmp_path):
     assert "SILENT-STDERR" not in out
 
 
+# ---------------------------------------------------------------- built-in checks: bash4-only
+
+# one runnable snippet per BASH4_TABLE row; test_bash4_real_bash32_agrees runs each under
+# the real /bin/bash -c and expects a NON-zero exit — failure of the snippet IS the proof
+# the row is bash-4-only, not self-consistency
+BASH4_RUNNABLE = [
+    "declare -A m=([a]=1)",
+    "typeset -A m=([a]=1)",
+    "mapfile -t arr < /dev/null",
+    "readarray -t arr < /dev/null",
+    "x=HELLO; echo ${x,,}",
+    "y=hello; echo ${y^^}",
+    "z=hello; echo ${z^}",
+    "printf 'hi\\n' |& wc -l",
+    "echo hi &>>/dev/null",
+    "coproc echo hi",
+    "declare -n ref=x",
+    "v=hi; echo ${v@Q}",
+    "shopt -s globstar",
+]
+
+
+def test_bash4_declare_A_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\n" + BASH4_RUNNABLE[0] + "\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" in out and "L2" in out
+
+
+def test_bash4_mapfile_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\n" + BASH4_RUNNABLE[2] + "\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" in out and "L2" in out
+
+
+def test_bash4_lowercase_expansion_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\n" + BASH4_RUNNABLE[4] + "\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" in out and "L2" in out
+
+
+def test_bash4_pipe_amp_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\n" + BASH4_RUNNABLE[7] + "\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" in out and "L2" in out
+
+
+def test_bash4_nameref_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\n" + BASH4_RUNNABLE[10] + "\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" in out and "L2" in out
+
+
+def test_bash4_every_table_row_is_flagged(tmp_path, monkeypatch):
+    # 15 constructs in one file: raise the output cap so every finding renders
+    monkeypatch.setenv("CHECK_CODE_MAX", "99")
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\n" + "\n".join(BASH4_RUNNABLE)
+                 + "\nf() {\n  local -A m=([a]=1)\n  local -n r=m\n}\n")
+    _, out = hook(write_payload(f))
+    expected = ["L%d" % (i + 2) for i in range(len(BASH4_RUNNABLE))] + ["L16", "L17"]
+    for tag in expected:
+        assert tag in out, tag
+    # the shebang line must not be a BASH4-ONLY hit (NO-HELP on L1 is a different rule)
+    assert "L1 BASH4-ONLY" not in out
+
+
+def test_bash4_in_zsh_script_stays_quiet(tmp_path):
+    # zsh spells these its own way; a zsh shebang script must never be flagged
+    f = tmp_path / "a.zsh"
+    f.write_text("#!/bin/zsh\ntypeset -A m\nmsg=${x:l}\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out
+
+
+def test_bash4_sh_and_shebangless_stay_quiet(tmp_path):
+    # /bin/sh is POSIX sh, and a file without a shebang is not claimed to be bash at all
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/sh\ndeclare -A m=([a]=1)\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out
+    g = tmp_path / "b.bash"
+    g.write_text("declare -A m=([a]=1)\n")
+    _, out = hook(write_payload(g))
+    assert "BASH4-ONLY" not in out
+
+
+def test_bash4_in_comment_stays_quiet(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\n# features: declare -A m=([a]=1)\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out
+
+
+def test_bash4_in_single_quotes_stays_quiet(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\necho 'declare -A m'\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out
+
+
+def test_bash4_untouched_line_stays_quiet(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\ndeclare -A m=([a]=1)\na=1\nb=2\ny=2\n")
+    _, out = hook(edit_payload(f, "y=2"))
+    assert "BASH4-ONLY" not in out
+
+
+def test_bash4_real_bash32_agrees():
+    # prove the table against the real interpreter: on this Mac /bin/bash is 3.2, so every
+    # flagged construct must FAIL to run under it (skip visibly where it is not)
+    ver = subprocess.run(["/bin/bash", "--version"], capture_output=True, text=True).stdout
+    if "version 3.2." not in ver:
+        pytest.skip("/bin/bash is not 3.2: %r" % ver.splitlines()[0])
+    for snippet in BASH4_RUNNABLE:
+        rc = subprocess.run(["/bin/bash", "-c", snippet], capture_output=True).returncode
+        assert rc != 0, "bash 3.2 ACCEPTED a flagged construct: %r" % snippet
+
+
 # ---------------------------------------------------------------- built-in checks: no --help
 
 def test_write_new_shell_script_without_help_is_flagged(tmp_path):

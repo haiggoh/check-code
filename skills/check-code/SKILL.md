@@ -36,6 +36,23 @@ installed and reports findings **on the lines the edit touched** (the whole file
   the OS pipe buffer; pacing and retry do not help, it is output volume. Fix in the same
   turn: `proc.communicate()`, a stderr reader, or sink it (`stderr=subprocess.DEVNULL`, a
   log file). `subprocess.run` is safe — it drains internally.
+- `GATED-IMPORT` — a module-top `import` line whose module needs a newer Python than the
+  repo's floor (`CHECK_CODE_PYTHON_FLOOR`, else the nearest `pyproject.toml`
+  `requires-python`, else 3.9). A module-top import fails the WHOLE module on an older
+  interpreter: import it lazily inside that feature, with a fallback chain (stdlib →
+  vendored pinned copy → feature off with a visible reason). Imports inside `try`/`if`
+  or functions stay quiet.
+- `SILENT-STDERR` — advisory: `NAME=$(… 2>/dev/null …) || NAME=` throws away the command's
+  own failure reason AND falls back to empty, so a failure leaves blank output with no
+  reason anywhere. Keep stderr (`2>"$err"`) and show the reason when the fallback is
+  taken. Non-empty fallbacks, `|| true` inside the substitution, and `2>"$file"` stay
+  quiet.
+- `BASH4-ONLY` — a bash-4.x-only construct (`declare -A`, `mapfile`, `${x,,}`, `|&`,
+  `&>>`, `coproc`, `declare -n`, `${x@Q}`, `shopt -s globstar`) in a file whose shebang
+  names `bash`. `/bin/bash` on macOS is 3.2, so the script breaks for anyone not running
+  brew's bash: write a 3.2 form (parallel indexed arrays or a case statement instead of
+  `declare -A`; `tr` instead of `${x,,}`), or write the script in zsh or Python. zsh/sh
+  shebangs and shebangless files stay quiet.
 - `NO-HELP` — the Write created a script file with no visible argument parsing. If it takes
   arguments, parse them before any work, exit non-zero on an unknown flag, and support
   `--help`. Then verify by **running** `<script> --help`: a source grep proves nothing in

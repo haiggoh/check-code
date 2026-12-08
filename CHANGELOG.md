@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.7.0] — 2026-12-08
+
+### Added — three built-in floor checks: GATED-IMPORT, SILENT-STDERR, BASH4-ONLY
+- `GATED-IMPORT` (python): a module-top import of a stdlib module newer than the repo's
+  Python floor (`CHECK_CODE_PYTHON_FLOOR`, else the nearest `pyproject.toml`
+  `requires-python`, else 3.9). A module-top import fails the WHOLE module on an older
+  interpreter, so import it lazily inside the feature, with a fallback chain (stdlib →
+  vendored pinned copy → feature off with a visible reason). Imports inside `try`/`if`
+  or functions, and repos whose declared floor already meets the module, stay quiet.
+- `SILENT-STDERR` (shell, advisory): `NAME=$(… 2>/dev/null …) || NAME=` throws away the
+  command's own failure reason AND falls back to empty, so a failure leaves blank output
+  with no reason anywhere. Keep stderr (`2>"$err"`) and show it when the fallback is
+  taken. Non-empty fallbacks, `|| true` inside the substitution, and redirects to a file
+  stay quiet.
+- `BASH4-ONLY` (bash-shebang scripts): a bash-4.x-only construct (`declare -A`,
+  `mapfile`, `${x,,}`/`${x^^}`, `|&`, `&>>`, `coproc`, `declare -n`, `${x@Q}`,
+  `shopt -s globstar`). `/bin/bash` on macOS is 3.2, so the script breaks for anyone not
+  running brew's bash; write a 3.2 form or a zsh/Python script. Each table row is proven
+  against the real 3.2 by `test_bash4_real_bash32_agrees`.
+- All three are touched-lines-only, never blocking, one message constant per rule, and
+  3.9-clean (regex for `requires-python`, never `tomllib`). Full suite 276 passed; the
+  test file also passes under a real Python 3.9 (243 passed).
+
 ## [0.6.3] — 2026-12-01
 
 ### Internal — test bootstrap is pyright-clean (waypoint `check-code-pyright-advisories`)
