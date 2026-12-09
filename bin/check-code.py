@@ -470,9 +470,13 @@ built-in checks (always on, no linter needed):
                away the command's failure reason AND the fallback is empty, so a failure
                leaves the output blank with no reason anywhere; keep stderr (2>"$err")
                and show it when the fallback is taken
-  BASH4-ONLY    a bash-shebang script using a bash 4.x construct (declare -A, mapfile,
-               ${x,,}/${x^^}, |&, &>>, coproc, declare -n, ${x@Q}, shopt -s globstar):
-               /bin/bash on macOS is 3.2 — write a 3.2 form or use zsh/Python
+  BASH4-ONLY    a bash-shebang script using a bash 4.x construct (declare -A, declare -l/-u,
+               mapfile, ${x,,}/${x^^} and ${arr[i],,}, |&, &>>, coproc, declare -n, ${x@Q},
+               shopt -s globstar): /bin/bash on macOS is 3.2 — write a 3.2 form or use
+               zsh/Python. An internal file reached only through a door may say
+               `# requires: bash>=4 (door: <path>)` (or python>=3.N) in its first 5 lines
+  REQUIRES-NO-DOOR  that header names no existing door (or does not parse): it exempts
+               nothing until it names the door that bootstraps or explains the dependency
   NO-HELP      a Write of a new script file with no argument parsing / --help handling
   HARDCODED-PATH  a literal /Users/<name>/ home, ClaudeWorkspace/<name> checkout, or
                plugin-cache VERSION path on a touched line — use ~/…, $HOME/… or an env
@@ -716,7 +720,7 @@ HOME_PATH = re.compile(r"/Users/(?!Shared/)[A-Za-z0-9_.-]+/")
 FIXTURE_MARKERS = ("$TMP", "tmp_path", "TMPDIR", "tempfile")
 MENU_NAV = re.compile(r"(?:print|echo|_box).*?\b\d\)\s*(?:Exit|Quit|Back|Cancel)\b")
 DEFAULT_SKILL_BUDGET_WORDS = 1500
-FILE_LEVEL_CODES = {"NO-HELP", "SKILL-BUDGET", "GATED-IMPORT-ENV"}  # whole-file properties: never range-filtered
+FILE_LEVEL_CODES = {"NO-HELP", "SKILL-BUDGET", "GATED-IMPORT-ENV", "REQUIRES-NO-DOOR"}  # whole-file properties: never range-filtered
 
 # GATED-IMPORT: stdlib modules that only exist above a given Python version ("Added in
 # version" notes on docs.python.org, re-checked 2026-12-08). A module-TOP import of one
@@ -893,6 +897,38 @@ def _bash4_lines(content):
     return lines
 
 
+# Door-first marker (0.7.1): an INTERNAL file reached only through a door that bootstraps or
+# explains may need more than the floor, said in its first 5 lines:
+#   # requires: bash>=4 (door: bin/run)     # requires: python>=3.11 (door: hooks/x.sh)
+# The door path is relative to the repo root (else the file's folder) and must exist, or the
+# exemption is void and REQUIRES-NO-DOOR fires — so it cannot outlive its door.
+REQUIRES_LINE = re.compile(r"^\s*#\s*requires:\s*(.*?)\s*$")
+REQUIRES_SPEC = re.compile(r"^(bash|python)\s*>=\s*(\d+)(?:\.(\d+))?\s*\(door:\s*([^)]+?)\s*\)$")
+REQUIRES_NO_DOOR_MESSAGE = (
+    "this `# requires:` header exempts nothing: %s. Write `# requires: bash>=4 (door: <path>)` "
+    "(or python>=3.N) naming the door that bootstraps or explains the dependency, relative to "
+    "the repo root — until then the floor checks apply as usual.")
+
+
+def _requires_marker(path, content):
+    """(kind, version, None) for a valid marker; (None, None, (line, why)) for a void one;
+    None when there is no marker in the first 5 lines."""
+    for i, line in enumerate(content.splitlines()[:5], 1):
+        m = REQUIRES_LINE.match(line)
+        if not m:
+            continue
+        spec = REQUIRES_SPEC.match(m.group(1))
+        if not spec:
+            return None, None, (i, "it does not read `<bash|python>>=N[.M] (door: <path>)`")
+        kind, major, minor, door = spec.groups()
+        base = next((d for d in [path.parent, *path.parent.parents] if (d / ".git").exists()),
+                    path.parent)
+        if not (base / door).exists():
+            return None, None, (i, "its door %s does not exist" % door)
+        return kind, (int(major), int(minor or 0)), None
+    return None
+
+
 def python_floor_for(path: Path) -> Tuple[Tuple[int, int], Optional[str]]:
     """(floor, env_error): CHECK_CODE_PYTHON_FLOOR wins; else the nearest upward
     pyproject.toml whose requires-python matches >=3.N; else the CLT default (3, 9).
@@ -1039,12 +1075,19 @@ def builtin_findings(path, content, tool_name, session_id):
     """(line, code, message) from check-code's own checks; a clean file costs one scan."""
     out = []
     shebang = _shebang(path)
+    marker = _requires_marker(path, content)
+    need = {}   # kind -> version a valid marker grants
+    if marker and marker[2]:
+        out.append((marker[2][0], "REQUIRES-NO-DOOR", REQUIRES_NO_DOOR_MESSAGE % marker[2][1]))
+    elif marker:
+        need[marker[0]] = marker[1]
     if path.suffix.lstrip(".").lower() == "py" or "python" in shebang:
         for line in _stderr_pipe_lines(content):
             out.append((line, "STDERR-PIPE", STDERR_PIPE_MESSAGE))
         floor, env_error = python_floor_for(path)
         if env_error and (not session_id or _note_once(session_id, "pyfloorenv")):  # no id: show every time — the shared once-flag would hide it from every id-less session
             out.append((1, "GATED-IMPORT-ENV", env_error))   # file-level: an Edit far from L1 still shows it
+        floor = max(floor, need.get("python", floor))
         for line, module, version in _gated_import_lines(content, floor):
             out.append((line, "GATED-IMPORT",
                         GATED_IMPORT_MESSAGE % (module, version, "%d.%d" % floor)))
@@ -1054,6 +1097,8 @@ def builtin_findings(path, content, tool_name, session_id):
             out.append((line, "SILENT-STDERR", SILENT_STDERR_MESSAGE))
     if BASH_SHEBANG.search(shebang):
         for line, construct in _bash4_lines(content):
+            if tuple(map(int, BASH4_VERSION[construct].split("."))) <= need.get("bash", (3, 2)):
+                continue   # granted by a valid `# requires: bash>=N` header
             out.append((line, "BASH4-ONLY",
                         BASH4_ONLY_MESSAGE % (construct, BASH4_VERSION[construct])))
     if (tool_name == "Write" and _is_new_script(path, content, shebang)
@@ -1879,6 +1924,7 @@ def cmd_doctor(_args):
     print("local config: %s" % (local if local.exists() else "none (%s)" % local))
     print("built-in checks (always on): STDERR-PIPE (python), GATED-IMPORT (python, floor), "
           "SILENT-STDERR (shell, advisory), BASH4-ONLY (shell, bash 3.2 floor), "
+          "REQUIRES-NO-DOOR (a door-first header with no door), "
           "NO-HELP (new script files), HARDCODED-PATH (committed paths), SKILL-BUDGET (SKILL.md "
           "size), MENU-NAV (menu grammar)")
     if missing == len(linters):

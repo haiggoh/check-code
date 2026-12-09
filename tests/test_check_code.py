@@ -387,8 +387,13 @@ def test_doctor_lists_builtins():
 
 def test_doctor_lists_the_floor_checks():
     r = cli("doctor")
-    for code in ("GATED-IMPORT", "SILENT-STDERR", "BASH4-ONLY"):
+    for code in ("GATED-IMPORT", "SILENT-STDERR", "BASH4-ONLY", "REQUIRES-NO-DOOR"):
         assert code in r.stdout, code
+
+
+def test_help_lists_requires_no_door_and_the_new_bash4_rows():
+    out = cli("--help").stdout
+    assert "REQUIRES-NO-DOOR" in out and "declare -l/-u" in out and "${arr[i],,}" in out
 
 
 def test_doctor_marks_probe_broken_linter_as_not_functional(monkeypatch, capsys):
@@ -1066,6 +1071,82 @@ def test_bash4_single_quotes_after_dquoted_apostrophe_still_stripped(tmp_path):
     f.write_text('#!/bin/bash\necho "can\'t" \'declare -A m\'\n')
     _, out = hook(write_payload(f))
     assert "BASH4-ONLY" not in out
+
+
+# ---------------------------------------------------------------- built-in checks: requires: marker
+
+def _door_repo(tmp_path, door=True):
+    """tmp_path (already a git repo via the autouse fixture) with bin/run as the door when door=True."""
+    (tmp_path / "lib").mkdir()
+    if door:
+        (tmp_path / "bin").mkdir()
+        (tmp_path / "bin" / "run").write_text("#!/bin/sh\nexec bash lib/x.sh\n")
+    return tmp_path / "lib"
+
+
+def test_requires_marker_exempts_bash4_internal(tmp_path):
+    f = _door_repo(tmp_path) / "x.sh"
+    f.write_text("#!/bin/bash\n# requires: bash>=4 (door: bin/run)\ndeclare -A m=([a]=1)\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out and "REQUIRES-NO-DOOR" not in out
+
+
+def test_requires_marker_absent_still_flags(tmp_path):
+    f = _door_repo(tmp_path) / "x.sh"
+    f.write_text("#!/bin/bash\n# reached through bin/run\ndeclare -A m=([a]=1)\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["3"]
+
+
+def test_requires_marker_missing_door_is_flagged_and_exempts_nothing(tmp_path):
+    f = _door_repo(tmp_path, door=False) / "x.sh"
+    f.write_text("#!/bin/bash\n# requires: bash>=4 (door: bin/run)\ndeclare -A m=([a]=1)\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) REQUIRES-NO-DOOR", out) == ["2"]
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["3"]
+
+
+def test_requires_marker_without_door_clause_is_flagged(tmp_path):
+    f = _door_repo(tmp_path) / "x.sh"
+    f.write_text("#!/bin/bash\n# requires: bash>=4\ndeclare -A m=([a]=1)\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) REQUIRES-NO-DOOR", out) == ["2"]
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["3"]
+
+
+def test_requires_marker_is_version_bounded(tmp_path):
+    # bash>=4 covers 4.0 constructs only: a nameref needs 4.3 and must still fire
+    f = _door_repo(tmp_path) / "x.sh"
+    f.write_text("#!/bin/bash\n# requires: bash>=4 (door: bin/run)\ndeclare -A m\ndeclare -n r=m\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["4"]
+
+
+def test_requires_marker_python_raises_the_floor(tmp_path, monkeypatch):
+    monkeypatch.delenv("CHECK_CODE_PYTHON_FLOOR", raising=False)
+    f = _door_repo(tmp_path) / "m.py"
+    f.write_text("# requires: python>=3.11 (door: bin/run)\nimport tomllib\n")
+    _, out = hook(write_payload(f))
+    assert "GATED-IMPORT" not in out
+    g = tmp_path / "lib" / "n.py"   # same repo, no marker: the 3.9 floor still applies
+    g.write_text("import tomllib\n")
+    _, out = hook(write_payload(g))
+    assert re.findall(r"L(\d+) GATED-IMPORT", out) == ["1"]
+
+
+def test_requires_marker_after_line_5_is_ignored(tmp_path):
+    f = _door_repo(tmp_path) / "x.sh"
+    f.write_text("#!/bin/bash\n:\n:\n:\n:\n# requires: bash>=4 (door: bin/run)\ndeclare -A m\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["7"]
+
+
+def test_requires_no_door_shows_on_a_far_edit(tmp_path):
+    # file-level: an Edit nowhere near the header still reports the dead exemption
+    f = _door_repo(tmp_path, door=False) / "x.sh"
+    f.write_text("#!/bin/bash\n# requires: bash>=4 (door: bin/run)\na=1\nb=2\nc=3\ny=2\n")
+    _, out = hook(edit_payload(f, "y=2"))
+    assert "REQUIRES-NO-DOOR" in out
 
 
 # ---------------------------------------------------------------- built-in checks: no --help
