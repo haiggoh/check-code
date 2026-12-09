@@ -839,7 +839,7 @@ def _silent_stderr_lines(content):
         inside = m.group(2)
         if "2>/dev/null" not in inside:  # redirect to a file, or none: not this shape
             continue
-        if re.search(r"\|\|\s*true\b", inside):  # the optional-value idiom cannot fail
+        if re.search(r"\|\|\s*(?:true\b|:(?:\s|$))", inside):  # `|| true` / `|| :` cannot fail
             continue
         lines.append(i)
     return lines
@@ -849,12 +849,15 @@ def _silent_stderr_lines(content):
 # ONLY to files whose shebang names bash — zsh spells these its own way, /bin/sh is POSIX,
 # and a shebangless file is not claimed to be bash at all. Comment lines, trailing comments
 # and single-quoted strings are skipped, to keep false positives down.
+_DECL = r"\b(?:declare|local|typeset)(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*"  # every flag group: declare -r -A
 BASH4_TABLE = [
-    (re.compile(r"\b(?:declare|local|typeset)\s+-[A-Za-z]*A[A-Za-z]*\b"), "declare -A", "4.0"),
-    (re.compile(r"\b(?:declare|local|typeset)\s+-[A-Za-z]*n[A-Za-z]*\b"), "declare -n", "4.3"),
+    (re.compile(_DECL + r"A[A-Za-z]*\b"), "declare -A", "4.0"),
+    (re.compile(_DECL + r"n[A-Za-z]*\b"), "declare -n", "4.3"),
+    (re.compile(_DECL + r"[lu][A-Za-z]*\b"), "declare -l/-u", "4.0"),
     # command position only (line start, or after ; & | ( ) do then): "$mapfile" / mapfile.json are words
     (re.compile(r"(?:^|[;|&()]|\b(?:do|then)\s+)\s*(?:mapfile|readarray)\b"), "mapfile", "4.0"),
-    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*[,^]"), "${var,,}", "4.0"),
+    # ${arr[0],,} too: bash 3.2 does not reject it, it returns the element UNCHANGED (exit 0)
+    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?[,^]"), "${var,,}", "4.0"),
     (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*@[A-Za-z]\}"), "${var@Q}", "4.4"),
     (re.compile(r"\|\&"), "|&", "4.0"),
     (re.compile(r"\&>>"), "&>>", "4.0"),
@@ -869,6 +872,7 @@ BASH4_ONLY_MESSAGE = (
     "statement instead of declare -A; tr instead of ${x,,}), or write the script in zsh "
     "or Python.")
 BASH_SHEBANG = re.compile(r"^#!.*\bbash\b")
+SHELL_QUOTED = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')  # left to right: whichever quote opens first
 
 
 def _bash4_lines(content):
@@ -878,7 +882,9 @@ def _bash4_lines(content):
     for i, line in enumerate(content.splitlines(), 1):
         if line.lstrip().startswith("#"):  # shebang line 1 lands here too
             continue
-        bare = re.sub(r"'[^']*'", "''", line)  # 'declare -A' in prose is not code
+        # 'declare -A' in prose is not code; a double-quoted span is skipped whole so its
+        # apostrophes ("can't" … "won't") never pair up into a fake single-quoted span
+        bare = SHELL_QUOTED.sub(lambda m: m.group(0) if m.group(0)[0] == '"' else "''", line)
         bare = re.sub(r"(^|\s)#.*$", "", bare)  # trailing comment; ${#x} and $# keep their # (no space before it)
         for pattern, construct, _version in BASH4_TABLE:
             if pattern.search(bare):

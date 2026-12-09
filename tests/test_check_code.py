@@ -784,6 +784,22 @@ def test_silent_stderr_true_inside_substitution_stays_quiet(tmp_path):
     assert "SILENT-STDERR" not in out
 
 
+def test_silent_stderr_colon_inside_substitution_stays_quiet(tmp_path):
+    # `|| :` is the same cannot-fail idiom as `|| true` (final review 0.7.0 #12)
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nv=$(git rev-parse HEAD 2>/dev/null || :) || v=\n")
+    _, out = hook(write_payload(f))
+    assert "SILENT-STDERR" not in out
+
+
+def test_silent_stderr_colon_word_inside_is_still_flagged(tmp_path):
+    # negative twin: `|| :foo` is not the no-op builtin, the substitution can still fail
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\nv=$(cmd 2>/dev/null || :foo) || v=\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) SILENT-STDERR", out) == ["2"]
+
+
 def test_silent_stderr_redirect_to_file_stays_quiet(tmp_path):
     f = tmp_path / "a.sh"
     f.write_text("#!/bin/bash\nX=$(cmd 2>\"$err\") || X=\n")
@@ -841,6 +857,10 @@ BASH4_RUNNABLE = [
     "declare -n ref=x",
     "v=hi; echo ${v@Q}",
     "shopt -s globstar",
+    # 0.7.1 (final review 0.7.0 #12): each must ALSO fail under the real 3.2 below
+    "declare -l lo=ABC",
+    "declare -u up=abc",
+    "declare -r -A ro=([a]=1)",
 ]
 
 
@@ -886,9 +906,9 @@ def test_bash4_every_table_row_is_flagged(tmp_path, monkeypatch):
     f.write_text("#!/bin/bash\n" + "\n".join(BASH4_RUNNABLE)
                  + "\nf() {\n  local -A m=([a]=1)\n  local -n r=m\n}\n")
     _, out = hook(write_payload(f))
-    expected = ["L%d" % (i + 2) for i in range(len(BASH4_RUNNABLE))] + ["L16", "L17"]
-    for tag in expected:
-        assert tag in out, tag
+    n = len(BASH4_RUNNABLE)
+    expected = [str(i + 2) for i in range(n)] + [str(n + 3), str(n + 4)]  # the two local lines
+    assert sorted(re.findall(r"L(\d+) BASH4-ONLY", out), key=int) == expected
     # the shebang line must not be a BASH4-ONLY hit (NO-HELP on L1 is a different rule)
     assert "L1 BASH4-ONLY" not in out
 
@@ -996,6 +1016,56 @@ def test_bash4_real_bash32_agrees():
     for snippet in BASH4_RUNNABLE:
         rc = subprocess.run(["/bin/bash", "-c", snippet], capture_output=True).returncode
         assert rc != 0, "bash 3.2 ACCEPTED a flagged construct: %r" % snippet
+
+
+def test_bash4_declare_r_alone_stays_quiet(tmp_path):
+    # negative twin of `declare -r -A`: a read-only scalar is bash 3.2
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\ndeclare -r x=1\nlocal -r y=2\ndeclare -a arr\n")
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out
+
+
+def test_bash4_array_element_case_is_flagged(tmp_path):
+    f = tmp_path / "a.sh"
+    f.write_text("#!/bin/bash\narr=(HI); echo ${arr[0],,} ${arr[i]^^}\n")
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["2"]
+
+
+def test_bash4_array_element_case_is_silently_wrong_on_real_bash32():
+    # why the row exists although 3.2 does NOT reject it: measured 2026-12-09, 3.2 returns
+    # the element UNCHANGED with exit 0 (bash 5: "hi") — a silent wrong answer, not an error
+    ver = subprocess.run(["/bin/bash", "--version"], capture_output=True, text=True).stdout
+    if "version 3.2." not in ver:
+        pytest.skip("/bin/bash is not 3.2: %r" % ver.splitlines()[0])
+    r = subprocess.run(["/bin/bash", "-c", "arr=(HI); echo ${arr[0],,}"], capture_output=True, text=True)
+    assert (r.returncode, r.stdout) == (0, "HI\n")
+
+
+def test_bash4_array_element_plain_expansion_stays_quiet(tmp_path):
+    # negative twin of ${arr[0],,}: indexing and length are 3.2
+    f = tmp_path / "a.sh"
+    f.write_text('#!/bin/bash\necho "${arr[0]}" ${#arr[@]} ${arr[i]:-x}\n')
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out
+
+
+def test_bash4_apostrophe_in_dquotes_does_not_hide_code(tmp_path):
+    # the two apostrophes used to pair up as one 'single-quoted' span and swallow the declare;
+    # NOT in BASH4_RUNNABLE: under 3.2 the last echo succeeds, so bash -c exits 0 anyway
+    f = tmp_path / "a.sh"
+    f.write_text('#!/bin/bash\necho "can\'t"; declare -A q; echo "won\'t"\n')
+    _, out = hook(write_payload(f))
+    assert re.findall(r"L(\d+) BASH4-ONLY", out) == ["2"]
+
+
+def test_bash4_single_quotes_after_dquoted_apostrophe_still_stripped(tmp_path):
+    # negative twin: a real single-quoted span after a dquoted apostrophe stays prose
+    f = tmp_path / "a.sh"
+    f.write_text('#!/bin/bash\necho "can\'t" \'declare -A m\'\n')
+    _, out = hook(write_payload(f))
+    assert "BASH4-ONLY" not in out
 
 
 # ---------------------------------------------------------------- built-in checks: no --help
