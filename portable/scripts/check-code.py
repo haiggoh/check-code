@@ -389,7 +389,10 @@ LSP_BINARIES = [
 def _routes(linter):
     """The catalog's install routes in order: the primary dict, then its "alt" list."""
     install = linter.get("install")
-    return [install] + list(install.get("alt") or []) if isinstance(install, dict) else []
+    if not isinstance(install, dict):
+        return []
+    # a local linters.local.json may put any shape under "alt": only dicts are routes
+    return [install] + [r for r in (install.get("alt") or []) if isinstance(r, dict)]
 
 
 def install_route(linter, find_bin=None):
@@ -432,8 +435,10 @@ def install_hint(linter):
     if isinstance(install, str):
         return install
     hint = " && ".join(" ".join(str(part) for part in cmd) for cmd in install_cmds(linter))
-    if install_route(linter) is None and install.get("alt"):   # nothing here: offer every route
-        hint = " — or: ".join([hint] + [" ".join(r["cmd"]) for r in install["alt"]])
+    alts = [r.get("cmd") for r in _routes(linter)[1:]]
+    alts = [" ".join(map(str, c)) if isinstance(c, list) else str(c) for c in alts if c]
+    if install_route(linter) is None and alts:   # nothing here: offer every route
+        hint = " — or: ".join([hint] + alts)
     return hint
 
 
@@ -1793,7 +1798,7 @@ def _sync_main_run(home, tier, clock, spawn, find_bin, say, lsp_commands=None):
     if manual and not state.get("manager_notice"):
         say("no %s here — run yourself: %s" % (
             " or ".join(sorted({r["manager"] for lin in manual for r in _routes(lin)
-                                if r.get("manager")})),
+                                if r.get("manager")})) or "a package manager",
             "; ".join(install_hint(lin) for lin in manual)))
         state["manager_notice"] = True
         _save_sync_state(home, state)

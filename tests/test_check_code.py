@@ -1298,7 +1298,8 @@ def test_doctor_marks_linters_outside_the_recorded_tier(tmp_path, monkeypatch, c
     # missing AND out of tier: excluded on purpose, so not a MISSING
     assert "not in your tier (basic)" in out
     # missing but IN tier: the drift case (C4), still a MISSING with its install hint
-    assert "shellcheck" in out and "MISSING (brew install shellcheck" in out
+    assert "shellcheck" in out and ("MISSING (brew install shellcheck — or: uv tool install "
+                                    "shellcheck-py — or: pixi global install shellcheck)") in out
 
 
 # ---------------------------------------------------------------- built-in checks: hardcoded paths
@@ -2888,6 +2889,26 @@ def test_sync_spawns_via_a_root_free_route_without_brew(tmp_path, monkeypatch, c
                   find_bin=_present("pixi"))             # no brew, no uv, pixi present
     assert len(argvs) == 1                                # the worker was spawned
     assert "no brew" not in capsys.readouterr().out
+
+
+def test_sync_notice_names_a_fallback_when_no_route_has_a_manager(tmp_path, monkeypatch, capsys):
+    # review 0.7.1 #1: a local entry without "manager" must not print "no  here"
+    home = tmp_path / "sync-home"
+    home.mkdir()
+    monkeypatch.setattr(cc, "BUILTIN", [_fake_linter(install={"cmd": ["npm", "install", "fake"]})])
+    cc._sync_main(home, "polyglot", _sync_clock(1000.0), spawn=lambda a: None, find_bin=_present())
+    msg = json.loads(capsys.readouterr().out.strip())["systemMessage"]
+    assert "no a package manager here" in msg and "no  here" not in msg
+
+
+def test_malformed_alt_routes_degrade_instead_of_crashing(monkeypatch):
+    # review 0.7.1 #2: a local linters.local.json may carry any shape under "alt"
+    monkeypatch.setattr(cc, "find_binary", _present())
+    lin = _fake_linter(install={"manager": "brew", "cmd": ["brew", "install", "fake"],
+                                "alt": ["uv tool install fake", {"manager": "pixi"}, {"cmd": "x y"}]})
+    assert cc.install_route(lin) is None
+    assert cc.install_hint(lin).startswith("brew install fake")
+    assert cc.route_managers(lin) == "brew or pixi"
 
 
 def test_catalog_root_free_routes_exist_where_a_registry_has_the_tool():
