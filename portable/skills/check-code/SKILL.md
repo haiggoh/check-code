@@ -45,14 +45,18 @@ installed and reports findings **on the lines the edit touched** (the whole file
 - `SILENT-STDERR` — advisory: `NAME=$(… 2>/dev/null …) || NAME=` throws away the command's
   own failure reason AND falls back to empty, so a failure leaves blank output with no
   reason anywhere. Keep stderr (`2>"$err"`) and show the reason when the fallback is
-  taken. Non-empty fallbacks, `|| true` inside the substitution, and `2>"$file"` stay
-  quiet.
-- `BASH4-ONLY` — a bash-4.x-only construct (`declare -A`, `mapfile`, `${x,,}`, `|&`,
-  `&>>`, `coproc`, `declare -n`, `${x@Q}`, `shopt -s globstar`) in a file whose shebang
-  names `bash`. `/bin/bash` on macOS is 3.2, so the script breaks for anyone not running
+  taken. Non-empty fallbacks, `|| true` / `|| :` inside the substitution, and `2>"$file"`
+  stay quiet.
+- `BASH4-ONLY` — a bash-4.x-only construct (`declare -A`, `declare -l`/`-u`, `mapfile`,
+  `${x,,}` and `${arr[i],,}`, `|&`, `&>>`, `coproc`, `declare -n`, `${x@Q}`,
+  `shopt -s globstar`) in a file whose shebang names `bash`. `/bin/bash` on macOS is 3.2, so the script breaks for anyone not running
   brew's bash: write a 3.2 form (parallel indexed arrays or a case statement instead of
   `declare -A`; `tr` instead of `${x,,}`), or write the script in zsh or Python. zsh/sh
-  shebangs and shebangless files stay quiet.
+  shebangs and shebangless files stay quiet. An INTERNAL file reached only through a door
+  that bootstraps or explains may instead carry `# requires: bash>=4 (door: <path>)` (or
+  `python>=3.N`) in its first 5 lines — exempt up to that version.
+- `REQUIRES-NO-DOOR` — that header's door (repo-root relative) does not exist, or the
+  header does not parse: the exemption is void. Fix the path, or fix the file.
 - `NO-HELP` — the Write created a script file with no visible argument parsing. If it takes
   arguments, parse them before any work, exit non-zero on an unknown flag, and support
   `--help`. Then verify by **running** `<script> --help`: a source grep proves nothing in

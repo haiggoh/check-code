@@ -22,13 +22,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-VERSION = "0.7.0"  # also in .claude-plugin/plugin.json and CHANGELOG.md
+VERSION = "0.7.1"  # also in .claude-plugin/plugin.json and CHANGELOG.md
 MAX_FINDINGS = 10
 MARGIN = 2              # lines of context around an edit that still count as touched
 LINT_TIMEOUT = 10       # seconds per linter run
 LSP_TIMEOUT = 60        # LSP servers start a project-wide tsserver first; 10s is too short (2026-11-19: typescript-lsp timed out on a one-line file)
 STATE_TTL = 2 * 86400
-EXTRA_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "~/.cargo/bin"]
+EXTRA_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "~/.cargo/bin", "~/.pixi/bin"]
 
 # Noisy-by-default shellcheck codes, used only when the repo has no .shellcheckrc:
 # SC1091 can't follow a sourced file; SC2016 is `$` in single quotes (usually on purpose);
@@ -291,17 +291,25 @@ def _rubocop_parse(stdout):
 # tier: basic = ruff+shellcheck, polyglot = everything; local user linters are always in tier.
 # install names the package manager setup drives (never sudo). rubocop via brew, not gem:
 # Homebrew ruby's gem bin dir is off PATH, so a gem install could never verify by outcome.
+# "alt" (0.7.1, dependency floor): root-free routes tried in order when the primary manager
+# is absent — uv (bin: ~/.local/bin) and pixi (bin: ~/.pixi/bin), both in EXTRA_PATH so the
+# install can verify by outcome. Only where the registry has the tool (PyPI / conda-forge,
+# osx-arm64 + linux-64, checked 2026-12-09); brew stays first when present (today's behaviour).
+_UV = lambda pkg: {"manager": "uv", "cmd": ["uv", "tool", "install", pkg]}       # noqa: E731
+_PIXI = lambda pkg: {"manager": "pixi", "cmd": ["pixi", "global", "install", pkg]}  # noqa: E731
 BUILTIN = [
     {"id": "ruff", "language": "Python", "binary": "ruff", "tier": "basic",
-     "install": {"manager": "pipx", "cmd": ["pipx", "install", "ruff"]},
+     "install": {"manager": "pipx", "cmd": ["pipx", "install", "ruff"],
+                 "alt": [_UV("ruff"), _PIXI("ruff")]},
      "ext": ["py", "pyi"], "shebang": r"python[0-9.]*\b",
      "command": _ruff_command, "parse": _ruff_parse},
     {"id": "shellcheck", "language": "shell", "binary": "shellcheck", "tier": "basic",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "shellcheck"]},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "shellcheck"],
+                 "alt": [_UV("shellcheck-py"), _PIXI("shellcheck")]},  # shellcheck-py ships the binary
      "ext": ["sh", "bash", "ksh"], "shebang": r"\b(?:ba|k|da)?sh\b",
      "command": _shellcheck_command, "parse": _shellcheck_parse},
     {"id": "biome", "language": "TS/JS", "binary": "biome", "tier": "polyglot",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "biome"]},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "biome"], "alt": [_PIXI("biome")]},
      "ext": ["ts", "tsx", "js", "jsx"], "shebang": None,
      "command": lambda path: ["biome", "lint", "--reporter=checkstyle", str(path)],
      "parse": _biome_parse},
@@ -348,7 +356,8 @@ BUILTIN = [
      "probe": {"fixture": "scripts/probe/bad.ts", "expect_code": "2322"},
      "command": _tslsp_command, "parse": _tslsp_parse},
     {"id": "actionlint", "language": "Actions", "binary": "actionlint", "tier": "polyglot",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "actionlint"]},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "actionlint"],
+                 "alt": [_PIXI("actionlint")]},
      "ext": [], "shebang": None,
      # matched by path, never by yml/yaml extension: actionlint would "lint" any yaml as a
      # broken workflow (verified on a docker-compose file)
@@ -368,22 +377,47 @@ LSP_BINARIES = [
     {"id": "jdtls", "server": "jdtls", "binary": "jdtls", "tier": "basic",
      "install": {"manager": "brew", "cmd": ["brew", "install", "jdtls"]}},
     {"id": "gopls", "server": "gopls", "binary": "gopls", "tier": "basic",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "gopls"]}},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "gopls"], "alt": [_PIXI("gopls")]}},
     {"id": "rust-analyzer", "server": "rust-analyzer", "binary": "rust-analyzer", "tier": "basic",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "rust-analyzer"]}},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "rust-analyzer"],
+                 "alt": [_PIXI("rust-analyzer")]}},
     {"id": "pyright", "server": "pyright", "binary": "pyright", "tier": "basic",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "pyright"]}},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "pyright"], "alt": [_UV("pyright")]}},
 ]
+
+
+def _routes(linter):
+    """The catalog's install routes in order: the primary dict, then its "alt" list."""
+    install = linter.get("install")
+    return [install] + list(install.get("alt") or []) if isinstance(install, dict) else []
+
+
+def install_route(linter, find_bin=None):
+    """The route setup/sync drive: the first whose manager is here (primary first), or None.
+    A local linter's plain-string install is returned as-is (driven as before)."""
+    install = linter.get("install")
+    if not isinstance(install, dict):
+        return install or None
+    find_bin = find_bin or find_binary
+    # a local entry may omit "manager": it can never be driven, only shown
+    return next((r for r in _routes(linter) if r.get("manager") and find_bin(r["manager"])), None)
+
+
+def route_managers(linter):
+    """'brew or uv or pixi' — every manager that could install it, for a cannot-line."""
+    return " or ".join(r["manager"] for r in _routes(linter) if r.get("manager")) or "a package manager"
 
 
 def install_cmds(linter, home=None):
     """Every install command for a linter, in order: [cmd] + extra, each a list[str], with
-    the {home} placeholder expanded to `home` (default config_home()). Local linters may
+    the {home} placeholder expanded to `home` (default config_home()). The route is the
+    first available one (install_route); with none available, the primary. Local linters may
     carry a plain string; a malformed entry degrades to what it holds instead of crashing
     a display path."""
     install = linter.get("install") or ""
     if isinstance(install, str):
         return [shlex.split(install)] if install else []
+    install = install_route(linter) or install
     cmd = install.get("cmd", [])
     cmds = [shlex.split(cmd)] if isinstance(cmd, str) and cmd else [list(cmd)]
     home = str(home or config_home())
@@ -397,7 +431,10 @@ def install_hint(linter):
     install = linter.get("install") or ""
     if isinstance(install, str):
         return install
-    return " && ".join(" ".join(str(part) for part in cmd) for cmd in install_cmds(linter))
+    hint = " && ".join(" ".join(str(part) for part in cmd) for cmd in install_cmds(linter))
+    if install_route(linter) is None and install.get("alt"):   # nothing here: offer every route
+        hint = " — or: ".join([hint] + [" ".join(r["cmd"]) for r in install["alt"]])
+    return hint
 
 
 # ------------------------------------------- help/menu text, generated FROM the catalog
@@ -1408,11 +1445,11 @@ def setup_plan(tier, probe_runner=None):
             continue
         if linter_ready(linter, probe_runner):
             plan.append((linter, "installed", find_binary(linter["binary"])))
-        elif find_binary(linter["install"]["manager"]):
+        elif install_route(linter):
             plan.append((linter, "install", install_hint(linter)))
         else:
             plan.append((linter, "cannot", "%s is not installed here -- run '%s' yourself"
-                         % (linter["install"]["manager"], install_hint(linter))))
+                         % (route_managers(linter), install_hint(linter))))
     return plan
 
 
@@ -1751,11 +1788,12 @@ def _sync_main_run(home, tier, clock, spawn, find_bin, say, lsp_commands=None):
     if not missing and not due:
         return 0
     work = missing + due
-    spawnable = [lin for lin in work if find_bin(lin["install"]["manager"])]
-    manual = [lin for lin in work if not find_bin(lin["install"]["manager"])]
+    spawnable = [lin for lin in work if install_route(lin, find_bin)]
+    manual = [lin for lin in work if not install_route(lin, find_bin)]
     if manual and not state.get("manager_notice"):
         say("no %s here — run yourself: %s" % (
-            " or ".join(sorted({lin["install"]["manager"] for lin in manual})),
+            " or ".join(sorted({r["manager"] for lin in manual for r in _routes(lin)
+                                if r.get("manager")})),
             "; ".join(install_hint(lin) for lin in manual)))
         state["manager_notice"] = True
         _save_sync_state(home, state)

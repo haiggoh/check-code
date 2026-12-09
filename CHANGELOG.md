@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.7.1] — 2026-12-09
+
+### Fixed — the known floor-rule misses (final review of 0.7.0, #12)
+- `BASH4-ONLY` now reads EVERY flag group of a declaration (`declare -r -A m` was missed),
+  flags `declare -l` / `declare -u` (bash 4.0), and flags case changes on array elements
+  (`${arr[0],,}`). The last is the worst kind: bash 3.2 does not reject it, it returns the
+  element UNCHANGED with exit 0 — a silent wrong answer, measured and pinned by a test.
+- Quotes are read left to right: apostrophes inside double quotes (`"can't" … "won't"`) no
+  longer pair up into a fake single-quoted span that hid the code between them.
+- `SILENT-STDERR` treats `|| :` inside the substitution like `|| true` (cannot fail).
+
+### Added — door-first header and root-free install routes (dependency floor)
+- An internal file reached only through a door may declare `# requires: bash>=4 (door: <path>)`
+  (or `python>=3.N`) in its first 5 lines: `BASH4-ONLY` is exempt up to the version named,
+  and `python>=3.N` raises the `GATED-IMPORT` floor. New file-level finding
+  `REQUIRES-NO-DOOR` when the named door (repo-root relative) does not exist or the header
+  does not parse — the exemption is then void, so it cannot outlive its door.
+- Install routes beyond brew: ruff and shellcheck gain `uv tool install` (shellcheck via
+  `shellcheck-py`) and `pixi global install`; biome, actionlint, gopls and rust-analyzer gain
+  `pixi global install`; pyright gains `uv tool install`. brew (pipx for ruff) stays the
+  first route wherever it is present, so existing installs behave as before; without it,
+  setup and sync take the first root-free route here. With no manager at all, the
+  setup/doctor/sync lines name every route. `~/.pixi/bin` joins the extra PATH so a pixi
+  install verifies by outcome. rubocop, swiftlint, swiftformat, typescript-lsp and jdtls
+  have no root-free route in a registry and stay brew-only.
+
 ## [0.7.0] — 2026-12-08
 
 ### Added — three built-in floor checks: GATED-IMPORT, SILENT-STDERR, BASH4-ONLY

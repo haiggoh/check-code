@@ -22,13 +22,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-VERSION = "0.7.0"  # also in .claude-plugin/plugin.json and CHANGELOG.md
+VERSION = "0.7.1"  # also in .claude-plugin/plugin.json and CHANGELOG.md
 MAX_FINDINGS = 10
 MARGIN = 2              # lines of context around an edit that still count as touched
 LINT_TIMEOUT = 10       # seconds per linter run
 LSP_TIMEOUT = 60        # LSP servers start a project-wide tsserver first; 10s is too short (2026-11-19: typescript-lsp timed out on a one-line file)
 STATE_TTL = 2 * 86400
-EXTRA_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "~/.cargo/bin"]
+EXTRA_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "~/.cargo/bin", "~/.pixi/bin"]
 
 # Noisy-by-default shellcheck codes, used only when the repo has no .shellcheckrc:
 # SC1091 can't follow a sourced file; SC2016 is `$` in single quotes (usually on purpose);
@@ -291,17 +291,25 @@ def _rubocop_parse(stdout):
 # tier: basic = ruff+shellcheck, polyglot = everything; local user linters are always in tier.
 # install names the package manager setup drives (never sudo). rubocop via brew, not gem:
 # Homebrew ruby's gem bin dir is off PATH, so a gem install could never verify by outcome.
+# "alt" (0.7.1, dependency floor): root-free routes tried in order when the primary manager
+# is absent — uv (bin: ~/.local/bin) and pixi (bin: ~/.pixi/bin), both in EXTRA_PATH so the
+# install can verify by outcome. Only where the registry has the tool (PyPI / conda-forge,
+# osx-arm64 + linux-64, checked 2026-12-09); brew stays first when present (today's behaviour).
+_UV = lambda pkg: {"manager": "uv", "cmd": ["uv", "tool", "install", pkg]}       # noqa: E731
+_PIXI = lambda pkg: {"manager": "pixi", "cmd": ["pixi", "global", "install", pkg]}  # noqa: E731
 BUILTIN = [
     {"id": "ruff", "language": "Python", "binary": "ruff", "tier": "basic",
-     "install": {"manager": "pipx", "cmd": ["pipx", "install", "ruff"]},
+     "install": {"manager": "pipx", "cmd": ["pipx", "install", "ruff"],
+                 "alt": [_UV("ruff"), _PIXI("ruff")]},
      "ext": ["py", "pyi"], "shebang": r"python[0-9.]*\b",
      "command": _ruff_command, "parse": _ruff_parse},
     {"id": "shellcheck", "language": "shell", "binary": "shellcheck", "tier": "basic",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "shellcheck"]},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "shellcheck"],
+                 "alt": [_UV("shellcheck-py"), _PIXI("shellcheck")]},  # shellcheck-py ships the binary
      "ext": ["sh", "bash", "ksh"], "shebang": r"\b(?:ba|k|da)?sh\b",
      "command": _shellcheck_command, "parse": _shellcheck_parse},
     {"id": "biome", "language": "TS/JS", "binary": "biome", "tier": "polyglot",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "biome"]},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "biome"], "alt": [_PIXI("biome")]},
      "ext": ["ts", "tsx", "js", "jsx"], "shebang": None,
      "command": lambda path: ["biome", "lint", "--reporter=checkstyle", str(path)],
      "parse": _biome_parse},
@@ -348,7 +356,8 @@ BUILTIN = [
      "probe": {"fixture": "scripts/probe/bad.ts", "expect_code": "2322"},
      "command": _tslsp_command, "parse": _tslsp_parse},
     {"id": "actionlint", "language": "Actions", "binary": "actionlint", "tier": "polyglot",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "actionlint"]},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "actionlint"],
+                 "alt": [_PIXI("actionlint")]},
      "ext": [], "shebang": None,
      # matched by path, never by yml/yaml extension: actionlint would "lint" any yaml as a
      # broken workflow (verified on a docker-compose file)
@@ -368,22 +377,47 @@ LSP_BINARIES = [
     {"id": "jdtls", "server": "jdtls", "binary": "jdtls", "tier": "basic",
      "install": {"manager": "brew", "cmd": ["brew", "install", "jdtls"]}},
     {"id": "gopls", "server": "gopls", "binary": "gopls", "tier": "basic",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "gopls"]}},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "gopls"], "alt": [_PIXI("gopls")]}},
     {"id": "rust-analyzer", "server": "rust-analyzer", "binary": "rust-analyzer", "tier": "basic",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "rust-analyzer"]}},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "rust-analyzer"],
+                 "alt": [_PIXI("rust-analyzer")]}},
     {"id": "pyright", "server": "pyright", "binary": "pyright", "tier": "basic",
-     "install": {"manager": "brew", "cmd": ["brew", "install", "pyright"]}},
+     "install": {"manager": "brew", "cmd": ["brew", "install", "pyright"], "alt": [_UV("pyright")]}},
 ]
+
+
+def _routes(linter):
+    """The catalog's install routes in order: the primary dict, then its "alt" list."""
+    install = linter.get("install")
+    return [install] + list(install.get("alt") or []) if isinstance(install, dict) else []
+
+
+def install_route(linter, find_bin=None):
+    """The route setup/sync drive: the first whose manager is here (primary first), or None.
+    A local linter's plain-string install is returned as-is (driven as before)."""
+    install = linter.get("install")
+    if not isinstance(install, dict):
+        return install or None
+    find_bin = find_bin or find_binary
+    # a local entry may omit "manager": it can never be driven, only shown
+    return next((r for r in _routes(linter) if r.get("manager") and find_bin(r["manager"])), None)
+
+
+def route_managers(linter):
+    """'brew or uv or pixi' — every manager that could install it, for a cannot-line."""
+    return " or ".join(r["manager"] for r in _routes(linter) if r.get("manager")) or "a package manager"
 
 
 def install_cmds(linter, home=None):
     """Every install command for a linter, in order: [cmd] + extra, each a list[str], with
-    the {home} placeholder expanded to `home` (default config_home()). Local linters may
+    the {home} placeholder expanded to `home` (default config_home()). The route is the
+    first available one (install_route); with none available, the primary. Local linters may
     carry a plain string; a malformed entry degrades to what it holds instead of crashing
     a display path."""
     install = linter.get("install") or ""
     if isinstance(install, str):
         return [shlex.split(install)] if install else []
+    install = install_route(linter) or install
     cmd = install.get("cmd", [])
     cmds = [shlex.split(cmd)] if isinstance(cmd, str) and cmd else [list(cmd)]
     home = str(home or config_home())
@@ -397,7 +431,10 @@ def install_hint(linter):
     install = linter.get("install") or ""
     if isinstance(install, str):
         return install
-    return " && ".join(" ".join(str(part) for part in cmd) for cmd in install_cmds(linter))
+    hint = " && ".join(" ".join(str(part) for part in cmd) for cmd in install_cmds(linter))
+    if install_route(linter) is None and install.get("alt"):   # nothing here: offer every route
+        hint = " — or: ".join([hint] + [" ".join(r["cmd"]) for r in install["alt"]])
+    return hint
 
 
 # ------------------------------------------- help/menu text, generated FROM the catalog
@@ -470,9 +507,13 @@ built-in checks (always on, no linter needed):
                away the command's failure reason AND the fallback is empty, so a failure
                leaves the output blank with no reason anywhere; keep stderr (2>"$err")
                and show it when the fallback is taken
-  BASH4-ONLY    a bash-shebang script using a bash 4.x construct (declare -A, mapfile,
-               ${x,,}/${x^^}, |&, &>>, coproc, declare -n, ${x@Q}, shopt -s globstar):
-               /bin/bash on macOS is 3.2 — write a 3.2 form or use zsh/Python
+  BASH4-ONLY    a bash-shebang script using a bash 4.x construct (declare -A, declare -l/-u,
+               mapfile, ${x,,}/${x^^} and ${arr[i],,}, |&, &>>, coproc, declare -n, ${x@Q},
+               shopt -s globstar): /bin/bash on macOS is 3.2 — write a 3.2 form or use
+               zsh/Python. An internal file reached only through a door may say
+               `# requires: bash>=4 (door: <path>)` (or python>=3.N) in its first 5 lines
+  REQUIRES-NO-DOOR  that header names no existing door (or does not parse): it exempts
+               nothing until it names the door that bootstraps or explains the dependency
   NO-HELP      a Write of a new script file with no argument parsing / --help handling
   HARDCODED-PATH  a literal /Users/<name>/ home, ClaudeWorkspace/<name> checkout, or
                plugin-cache VERSION path on a touched line — use ~/…, $HOME/… or an env
@@ -716,7 +757,7 @@ HOME_PATH = re.compile(r"/Users/(?!Shared/)[A-Za-z0-9_.-]+/")
 FIXTURE_MARKERS = ("$TMP", "tmp_path", "TMPDIR", "tempfile")
 MENU_NAV = re.compile(r"(?:print|echo|_box).*?\b\d\)\s*(?:Exit|Quit|Back|Cancel)\b")
 DEFAULT_SKILL_BUDGET_WORDS = 1500
-FILE_LEVEL_CODES = {"NO-HELP", "SKILL-BUDGET", "GATED-IMPORT-ENV"}  # whole-file properties: never range-filtered
+FILE_LEVEL_CODES = {"NO-HELP", "SKILL-BUDGET", "GATED-IMPORT-ENV", "REQUIRES-NO-DOOR"}  # whole-file properties: never range-filtered
 
 # GATED-IMPORT: stdlib modules that only exist above a given Python version ("Added in
 # version" notes on docs.python.org, re-checked 2026-12-08). A module-TOP import of one
@@ -839,7 +880,7 @@ def _silent_stderr_lines(content):
         inside = m.group(2)
         if "2>/dev/null" not in inside:  # redirect to a file, or none: not this shape
             continue
-        if re.search(r"\|\|\s*true\b", inside):  # the optional-value idiom cannot fail
+        if re.search(r"\|\|\s*(?:true\b|:(?:\s|$))", inside):  # `|| true` / `|| :` cannot fail
             continue
         lines.append(i)
     return lines
@@ -849,12 +890,15 @@ def _silent_stderr_lines(content):
 # ONLY to files whose shebang names bash — zsh spells these its own way, /bin/sh is POSIX,
 # and a shebangless file is not claimed to be bash at all. Comment lines, trailing comments
 # and single-quoted strings are skipped, to keep false positives down.
+_DECL = r"\b(?:declare|local|typeset)(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*"  # every flag group: declare -r -A
 BASH4_TABLE = [
-    (re.compile(r"\b(?:declare|local|typeset)\s+-[A-Za-z]*A[A-Za-z]*\b"), "declare -A", "4.0"),
-    (re.compile(r"\b(?:declare|local|typeset)\s+-[A-Za-z]*n[A-Za-z]*\b"), "declare -n", "4.3"),
+    (re.compile(_DECL + r"A[A-Za-z]*\b"), "declare -A", "4.0"),
+    (re.compile(_DECL + r"n[A-Za-z]*\b"), "declare -n", "4.3"),
+    (re.compile(_DECL + r"[lu][A-Za-z]*\b"), "declare -l/-u", "4.0"),
     # command position only (line start, or after ; & | ( ) do then): "$mapfile" / mapfile.json are words
     (re.compile(r"(?:^|[;|&()]|\b(?:do|then)\s+)\s*(?:mapfile|readarray)\b"), "mapfile", "4.0"),
-    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*[,^]"), "${var,,}", "4.0"),
+    # ${arr[0],,} too: bash 3.2 does not reject it, it returns the element UNCHANGED (exit 0)
+    (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?[,^]"), "${var,,}", "4.0"),
     (re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*@[A-Za-z]\}"), "${var@Q}", "4.4"),
     (re.compile(r"\|\&"), "|&", "4.0"),
     (re.compile(r"\&>>"), "&>>", "4.0"),
@@ -869,6 +913,7 @@ BASH4_ONLY_MESSAGE = (
     "statement instead of declare -A; tr instead of ${x,,}), or write the script in zsh "
     "or Python.")
 BASH_SHEBANG = re.compile(r"^#!.*\bbash\b")
+SHELL_QUOTED = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')  # left to right: whichever quote opens first
 
 
 def _bash4_lines(content):
@@ -878,13 +923,47 @@ def _bash4_lines(content):
     for i, line in enumerate(content.splitlines(), 1):
         if line.lstrip().startswith("#"):  # shebang line 1 lands here too
             continue
-        bare = re.sub(r"'[^']*'", "''", line)  # 'declare -A' in prose is not code
+        # 'declare -A' in prose is not code; a double-quoted span is skipped whole so its
+        # apostrophes ("can't" … "won't") never pair up into a fake single-quoted span
+        bare = SHELL_QUOTED.sub(lambda m: m.group(0) if m.group(0)[0] == '"' else "''", line)
         bare = re.sub(r"(^|\s)#.*$", "", bare)  # trailing comment; ${#x} and $# keep their # (no space before it)
         for pattern, construct, _version in BASH4_TABLE:
             if pattern.search(bare):
                 lines.append((i, construct))
                 break
     return lines
+
+
+# Door-first marker (0.7.1): an INTERNAL file reached only through a door that bootstraps or
+# explains may need more than the floor, said in its first 5 lines:
+#   # requires: bash>=4 (door: bin/run)     # requires: python>=3.11 (door: hooks/x.sh)
+# The door path is relative to the repo root (else the file's folder) and must exist, or the
+# exemption is void and REQUIRES-NO-DOOR fires — so it cannot outlive its door.
+REQUIRES_LINE = re.compile(r"^\s*#\s*requires:\s*(.*?)\s*$")
+REQUIRES_SPEC = re.compile(r"^(bash|python)\s*>=\s*(\d+)(?:\.(\d+))?\s*\(door:\s*([^)]+?)\s*\)$")
+REQUIRES_NO_DOOR_MESSAGE = (
+    "this `# requires:` header exempts nothing: %s. Write `# requires: bash>=4 (door: <path>)` "
+    "(or python>=3.N) naming the door that bootstraps or explains the dependency, relative to "
+    "the repo root — until then the floor checks apply as usual.")
+
+
+def _requires_marker(path, content):
+    """(kind, version, None) for a valid marker; (None, None, (line, why)) for a void one;
+    None when there is no marker in the first 5 lines."""
+    for i, line in enumerate(content.splitlines()[:5], 1):
+        m = REQUIRES_LINE.match(line)
+        if not m:
+            continue
+        spec = REQUIRES_SPEC.match(m.group(1))
+        if not spec:
+            return None, None, (i, "it does not read `<bash|python>>=N[.M] (door: <path>)`")
+        kind, major, minor, door = spec.groups()
+        base = next((d for d in [path.parent, *path.parent.parents] if (d / ".git").exists()),
+                    path.parent)
+        if not (base / door).exists():
+            return None, None, (i, "its door %s does not exist" % door)
+        return kind, (int(major), int(minor or 0)), None
+    return None
 
 
 def python_floor_for(path: Path) -> Tuple[Tuple[int, int], Optional[str]]:
@@ -1033,12 +1112,19 @@ def builtin_findings(path, content, tool_name, session_id):
     """(line, code, message) from check-code's own checks; a clean file costs one scan."""
     out = []
     shebang = _shebang(path)
+    marker = _requires_marker(path, content)
+    need = {}   # kind -> version a valid marker grants
+    if marker and marker[2]:
+        out.append((marker[2][0], "REQUIRES-NO-DOOR", REQUIRES_NO_DOOR_MESSAGE % marker[2][1]))
+    elif marker:
+        need[marker[0]] = marker[1]
     if path.suffix.lstrip(".").lower() == "py" or "python" in shebang:
         for line in _stderr_pipe_lines(content):
             out.append((line, "STDERR-PIPE", STDERR_PIPE_MESSAGE))
         floor, env_error = python_floor_for(path)
         if env_error and (not session_id or _note_once(session_id, "pyfloorenv")):  # no id: show every time — the shared once-flag would hide it from every id-less session
             out.append((1, "GATED-IMPORT-ENV", env_error))   # file-level: an Edit far from L1 still shows it
+        floor = max(floor, need.get("python", floor))
         for line, module, version in _gated_import_lines(content, floor):
             out.append((line, "GATED-IMPORT",
                         GATED_IMPORT_MESSAGE % (module, version, "%d.%d" % floor)))
@@ -1048,6 +1134,8 @@ def builtin_findings(path, content, tool_name, session_id):
             out.append((line, "SILENT-STDERR", SILENT_STDERR_MESSAGE))
     if BASH_SHEBANG.search(shebang):
         for line, construct in _bash4_lines(content):
+            if tuple(map(int, BASH4_VERSION[construct].split("."))) <= need.get("bash", (3, 2)):
+                continue   # granted by a valid `# requires: bash>=N` header
             out.append((line, "BASH4-ONLY",
                         BASH4_ONLY_MESSAGE % (construct, BASH4_VERSION[construct])))
     if (tool_name == "Write" and _is_new_script(path, content, shebang)
@@ -1357,11 +1445,11 @@ def setup_plan(tier, probe_runner=None):
             continue
         if linter_ready(linter, probe_runner):
             plan.append((linter, "installed", find_binary(linter["binary"])))
-        elif find_binary(linter["install"]["manager"]):
+        elif install_route(linter):
             plan.append((linter, "install", install_hint(linter)))
         else:
             plan.append((linter, "cannot", "%s is not installed here -- run '%s' yourself"
-                         % (linter["install"]["manager"], install_hint(linter))))
+                         % (route_managers(linter), install_hint(linter))))
     return plan
 
 
@@ -1700,11 +1788,12 @@ def _sync_main_run(home, tier, clock, spawn, find_bin, say, lsp_commands=None):
     if not missing and not due:
         return 0
     work = missing + due
-    spawnable = [lin for lin in work if find_bin(lin["install"]["manager"])]
-    manual = [lin for lin in work if not find_bin(lin["install"]["manager"])]
+    spawnable = [lin for lin in work if install_route(lin, find_bin)]
+    manual = [lin for lin in work if not install_route(lin, find_bin)]
     if manual and not state.get("manager_notice"):
         say("no %s here — run yourself: %s" % (
-            " or ".join(sorted({lin["install"]["manager"] for lin in manual})),
+            " or ".join(sorted({r["manager"] for lin in manual for r in _routes(lin)
+                                if r.get("manager")})),
             "; ".join(install_hint(lin) for lin in manual)))
         state["manager_notice"] = True
         _save_sync_state(home, state)
@@ -1873,6 +1962,7 @@ def cmd_doctor(_args):
     print("local config: %s" % (local if local.exists() else "none (%s)" % local))
     print("built-in checks (always on): STDERR-PIPE (python), GATED-IMPORT (python, floor), "
           "SILENT-STDERR (shell, advisory), BASH4-ONLY (shell, bash 3.2 floor), "
+          "REQUIRES-NO-DOOR (a door-first header with no door), "
           "NO-HELP (new script files), HARDCODED-PATH (committed paths), SKILL-BUDGET (SKILL.md "
           "size), MENU-NAV (menu grammar)")
     if missing == len(linters):

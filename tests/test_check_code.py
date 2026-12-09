@@ -1298,7 +1298,7 @@ def test_doctor_marks_linters_outside_the_recorded_tier(tmp_path, monkeypatch, c
     # missing AND out of tier: excluded on purpose, so not a MISSING
     assert "not in your tier (basic)" in out
     # missing but IN tier: the drift case (C4), still a MISSING with its install hint
-    assert "shellcheck" in out and "MISSING (brew install shellcheck)" in out
+    assert "shellcheck" in out and "MISSING (brew install shellcheck" in out
 
 
 # ---------------------------------------------------------------- built-in checks: hardcoded paths
@@ -1611,14 +1611,16 @@ def test_version_is_the_same_everywhere():
     assert "## [%s]" % cc.VERSION in changelog
 
 
-def test_catalog_tiers_and_install_data():
+def test_catalog_tiers_and_install_data(monkeypatch):
+    monkeypatch.setattr(cc, "find_binary", lambda name: "/stub/brew" if name == "brew" else None)
     cat = {lin["id"]: lin for lin in cc.load_linters()}
     assert cat["ruff"]["tier"] == "basic" and cat["shellcheck"]["tier"] == "basic"
     for ident in ("biome", "swiftlint", "rubocop", "actionlint"):
         assert cat[ident]["tier"] == "polyglot"
         assert cat[ident]["install"]["manager"] == "brew"
-    assert cat["ruff"]["install"] == {"manager": "pipx", "cmd": ["pipx", "install", "ruff"]}
-    assert cc.install_hint(cat["biome"]) == "brew install biome"
+    assert {k: v for k, v in cat["ruff"]["install"].items() if k != "alt"} == \
+        {"manager": "pipx", "cmd": ["pipx", "install", "ruff"]}
+    assert cc.install_hint(cat["biome"]) == "brew install biome"   # brew here: just its route
     assert cc.install_hint({"id": "x", "install": "npm install -g x"}) == "npm install -g x"
 
 
@@ -1626,14 +1628,18 @@ def test_install_hint_tolerates_malformed_local_entries():
     # a local linters.local.json entry may carry install as a dict with a plain-string cmd
     assert cc.install_hint({"id": "x", "install": {"cmd": "npm install x"}}) == "npm install x"
     assert cc.install_hint({"id": "x"}) == ""
+    # no "manager" key: never drivable, and must not crash the route lookup
+    assert cc.install_route({"id": "x", "install": {"cmd": "npm install x"}}) is None
 
 
 def test_doctor_shows_install_hint_for_missing_linters(monkeypatch, capsys):
     monkeypatch.setattr(cc, "find_binary", lambda name: None)
     cc.cmd_doctor(None)
     out = capsys.readouterr().out
-    assert "MISSING (pipx install ruff)" in out
-    assert "MISSING (brew install biome)" in out
+    # no manager at all: every route is offered, primary first (0.7.1 root-free routes)
+    assert "MISSING (pipx install ruff — or: uv tool install ruff — or: pixi global install ruff)" in out
+    assert "MISSING (brew install biome — or: pixi global install biome)" in out
+    assert "MISSING (brew install rubocop)" in out          # no root-free route: brew only
     assert "{" not in out   # no raw install dict may leak into the display
 
 
@@ -2819,6 +2825,82 @@ def test_sync_without_a_package_manager_prints_the_command_once(tmp_path, monkey
     cc._sync_main(home, "polyglot", _sync_clock(2000.0), spawn=argvs.append,
                   find_bin=lambda n: None)
     assert capsys.readouterr().out.strip() == ""        # once
+
+
+# ------------------------------------------- root-free install routes (0.7.1, dependency floor)
+
+ALT_FAKE = {"manager": "brew", "cmd": ["brew", "install", "fake"],
+            "alt": [{"manager": "uv", "cmd": ["uv", "tool", "install", "fake-py"]},
+                    {"manager": "pixi", "cmd": ["pixi", "global", "install", "fake"]}]}
+
+
+def _present(*names):
+    return lambda n: "/stub/" + n if n in names else None
+
+
+def test_install_route_keeps_brew_first_when_present(monkeypatch):
+    monkeypatch.setattr(cc, "find_binary", _present("brew", "uv", "pixi"))
+    assert cc.install_route(_fake_linter(install=ALT_FAKE))["manager"] == "brew"
+
+
+def test_install_route_no_brew_takes_uv(monkeypatch):
+    monkeypatch.setattr(cc, "find_binary", _present("uv", "pixi"))
+    lin = _fake_linter(install=ALT_FAKE)
+    assert cc.install_route(lin)["manager"] == "uv"
+    assert cc.install_cmds(lin) == [["uv", "tool", "install", "fake-py"]]
+
+
+def test_install_route_no_brew_no_uv_takes_pixi(monkeypatch):
+    monkeypatch.setattr(cc, "find_binary", _present("pixi"))
+    assert cc.install_cmds(_fake_linter(install=ALT_FAKE)) == [["pixi", "global", "install", "fake"]]
+
+
+def test_install_route_none_present_names_every_route(monkeypatch):
+    monkeypatch.setattr(cc, "find_binary", _present())
+    lin = _fake_linter(install=ALT_FAKE)
+    assert cc.install_route(lin) is None
+    hint = cc.install_hint(lin)
+    assert "brew install fake" in hint and "uv tool install fake-py" in hint and "pixi global install fake" in hint
+
+
+def test_setup_plan_uses_the_root_free_route_without_brew(monkeypatch):
+    monkeypatch.setattr(cc, "BUILTIN", [_fake_linter(install=ALT_FAKE)])
+    monkeypatch.setattr(cc, "find_binary", _present("uv"))
+    monkeypatch.setattr(cc, "linter_ready", lambda lin, probe_runner=None: False)
+    (_, status, detail), = cc.setup_plan("polyglot")
+    assert (status, detail) == ("install", "uv tool install fake-py")
+
+
+def test_setup_plan_cannot_names_all_managers(monkeypatch):
+    monkeypatch.setattr(cc, "BUILTIN", [_fake_linter(install=ALT_FAKE)])
+    monkeypatch.setattr(cc, "find_binary", _present())
+    monkeypatch.setattr(cc, "linter_ready", lambda lin, probe_runner=None: False)
+    (_, status, detail), = cc.setup_plan("polyglot")
+    assert status == "cannot" and "brew or uv or pixi" in detail
+
+
+def test_sync_spawns_via_a_root_free_route_without_brew(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "sync-home"
+    home.mkdir()
+    monkeypatch.setattr(cc, "BUILTIN", [_fake_linter(install=ALT_FAKE)])
+    argvs = []
+    cc._sync_main(home, "polyglot", _sync_clock(1000.0), spawn=argvs.append,
+                  find_bin=_present("pixi"))             # no brew, no uv, pixi present
+    assert len(argvs) == 1                                # the worker was spawned
+    assert "no brew" not in capsys.readouterr().out
+
+
+def test_catalog_root_free_routes_exist_where_a_registry_has_the_tool():
+    # pinned 2026-12-09 against PyPI / conda-forge (osx-arm64 + linux-64 builds present);
+    # rubocop, swiftlint, swiftformat, typescript-lsp, jdtls have none and stay brew-only
+    routes = {e["id"]: [r["manager"] for r in e["install"].get("alt", [])]
+              for e in cc.BUILTIN + cc.LSP_BINARIES}
+    assert routes["ruff"] == ["uv", "pixi"]
+    assert routes["shellcheck"] == ["uv", "pixi"]
+    for tool in ("biome", "actionlint", "gopls", "rust-analyzer"):
+        assert routes[tool] == ["pixi"], tool
+    assert routes["pyright"] == ["uv"]
+    assert "~/.pixi/bin" in cc.EXTRA_PATH and "~/.local/bin" in cc.EXTRA_PATH
 
 
 def test_hooks_json_runs_sync_on_session_start():

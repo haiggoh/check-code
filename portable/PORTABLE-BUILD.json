@@ -76,15 +76,15 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "2eb7d8cac9ed068b5f33bd04d43b7f0d87cf750ce373285bf70e13198e2781cf",
+    ".claude-plugin/plugin.json": "b57444ec7b1d1a0d921fa88f67e0023a2725dc7a3bc0ed6c163bf53c3e9856b8",
     "hooks/hooks.json": "71970c98eb3f5e379b8ef4b63ead7cda896c23d03aae6f6b5c7005c9afee032a",
-    "scripts/check-code.py": "cf9eef9d592af2a3ace4b6b1f9d9379726dba593d026d9e3b70ccc9a4c763761",
+    "scripts/check-code.py": "b6993d75d674c5f908f8898666d5554673e93ea83341f0fa6fb83cc5beec354f",
     "scripts/probe/bad.ts": "3627cf2be833dec13811eeb86adfc50c78fdb1179de4d421686237d8ca087b57",
     "scripts/tslsp-lint.py": "2cabd1148a698ad0927b19ff5e684dfa0d072b2946a042f486f1ead09cae53d9",
-    "skills/check-code/SKILL.md": "9f546487e86682afb60da54cd606f70d4d1e2a7db048a0460fa536eb1dc80288"
+    "skills/check-code/SKILL.md": "de3ee8dca6be21e21ea57e473ce4e9b8419503bed5037bb59709571ee9aa0e1e"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "c784da7e096f3f9cd0368859651e78e547eab2e2",
+  "source_commit": "5ec189993ab4ee7018ee38dbca02cf034dd0af13",
   "source_repo": "haiggoh/check-code",
   "transform_version": "1"
 }
