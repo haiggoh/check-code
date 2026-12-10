@@ -22,7 +22,16 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-VERSION = "0.7.1"  # also in .claude-plugin/plugin.json and CHANGELOG.md
+def _manifest_version():
+    """Derived, never hardcoded: the manifest at the package root is the single source of
+    truth (.claude-plugin/plugin.json next to bin/ on the host, next to scripts/ in the
+    portable copy). A hardcoded literal drifted on the 0.8.0 bump (manifest said 0.8.0 while
+    --version printed 0.7.1 — caught by test_version_is_the_same_everywhere)."""
+    here = Path(__file__).resolve().parent
+    return json.loads((here / ".." / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+
+
+VERSION = _manifest_version()
 MAX_FINDINGS = 10
 MARGIN = 2              # lines of context around an edit that still count as touched
 LINT_TIMEOUT = 10       # seconds per linter run

@@ -1466,7 +1466,7 @@ def test_skill_budget_refires_when_word_count_grows(tmp_path):
     f.write_text(skill_doc(1600))
     _, first = hook(write_payload(f, session="sb7"))
     assert "SKILL-BUDGET" in first
-    f.write_text(skill_doc(1700))
+    f.write_text(skill_doc(1601))  # one word of growth must already re-fire (no rounding)
     _, grown = hook(write_payload(f, session="sb7"))
     assert "SKILL-BUDGET" in grown
     _, same = hook(write_payload(f, session="sb7"))
