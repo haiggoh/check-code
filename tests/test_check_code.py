@@ -1459,6 +1459,20 @@ def test_skill_budget_on_far_edit_still_fires(tmp_path):
     assert "SKILL-BUDGET" in out
 
 
+def test_skill_budget_refires_when_word_count_grows(tmp_path):
+    # obs 0225: a count larger than the last reported one must warn again;
+    # an unchanged count keeps the once-per-session dedupe
+    f = tmp_path / "SKILL.md"
+    f.write_text(skill_doc(1600))
+    _, first = hook(write_payload(f, session="sb7"))
+    assert "SKILL-BUDGET" in first
+    f.write_text(skill_doc(1700))
+    _, grown = hook(write_payload(f, session="sb7"))
+    assert "SKILL-BUDGET" in grown
+    _, same = hook(write_payload(f, session="sb7"))
+    assert "SKILL-BUDGET" not in same
+
+
 # ---------------------------------------------------------------- built-in checks: menu nav
 
 def test_numbered_quit_is_flagged(tmp_path):

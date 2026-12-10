@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0] — 2026-12-10 — obs 0225: SKILL-BUDGET re-fires when the word count grows past the last reported count
+
+### Fixed — the once-per-session SKILL-BUDGET flag could not see growth
+
+- obs 0225: the dedupe key now carries the word count (`skillbudget:<path>:<words>`), so an edit that grows a SKILL.md body past the last reported count warns again; an unchanged count stays once-per-session. Before, 1512 → 1677 words shipped with no second signal.
+- `tests/test_check_code.py::test_skill_budget_refires_when_word_count_grows` pins all three states (fires, re-fires on growth, silent on unchanged count). Mutation-checked: reverting the key to path-only turns it RED on the assertion.
+- Suite: `pytest -n auto` 320/320 (baseline 319 + 1 new); `portable/` regenerated with `scripts/build-portable.py`.
+
 ## [0.7.1] — 2026-12-09
 
 ### Fixed — the known floor-rule misses (final review of 0.7.0, #12)

@@ -1155,8 +1155,11 @@ def builtin_findings(path, content, tool_name, session_id):
         out.append((1, "SKILL-BUDGET", env_error))
     if path.name == "SKILL.md":
         body = _skill_body_after_frontmatter(content)
-        if len(body.split()) > budget and _note_once(session_id, "skillbudget:" + str(path)):
-            out.append((1, "SKILL-BUDGET", SKILL_BUDGET_MESSAGE % (len(body.split()), budget)))
+        words = len(body.split())
+        # obs 0225: the dedupe key carries the count, so growth past the last
+        # reported count re-fires; an unchanged count stays once-per-session
+        if words > budget and _note_once(session_id, "skillbudget:%s:%d" % (path, words)):
+            out.append((1, "SKILL-BUDGET", SKILL_BUDGET_MESSAGE % (words, budget)))
     for line in _menu_nav_lines(content):
         out.append((line, "MENU-NAV", MENU_NAV_MESSAGE))
     return out
