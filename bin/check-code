@@ -1,0 +1,20 @@
+#!/bin/sh
+# check-code — CLI door: the sh wrapper in front of bin/check-code.py (lib/door kit).
+# At the base floor (no Command Line Tools) it prints ONE reason naming the root-free
+# route instead of crashing on the python3 shebang; with a Python present it execs the
+# real entry unchanged. Hooks call bin/cc-door --hook directly.
+# shellcheck shell=sh
+set -u
+SELF=$0
+while [ -L "$SELF" ]; do
+  LINK=$(readlink "$SELF")
+  case $LINK in /*) SELF=$LINK ;; *) SELF=$(dirname "$SELF")/$LINK ;; esac
+done
+ROOT=$(cd "$(dirname "$SELF")/.." && pwd)
+# Arguments are parsed by cc-door and then by the entry itself (shim contract):
+# -h/--help here is forwarded so the real CLI prints its own help; an unknown flag
+# exits 2 (cc-door before the entry, the entry's parser after it).
+case ${1:-} in
+  -h|--help) exec sh "$ROOT/bin/cc-door" "$ROOT/bin/check-code.py" --help ;;
+esac
+exec sh "$ROOT/bin/cc-door" "$ROOT/bin/check-code.py" "$@"

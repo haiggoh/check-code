@@ -1,0 +1,11 @@
+#!/bin/sh
+# bin/door-kit — shim to the door-kit tool (its source lives in run-to-completion), resolved
+# at call time so this repo never carries a drifting second copy. rtc-ship's "door-kit check"
+# gate runs `bin/door-kit check .` from the repo root when lib/door/door-kit.json exists.
+# shellcheck shell=sh
+# -h/--help is forwarded explicitly: the tool owns its parser and prints its own usage
+# (shim contract, install/shim-template.sh); unknown flags exit 2 from the tool itself.
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  exec door-kit --help
+fi
+exec door-kit "$@"

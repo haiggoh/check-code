@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.9.0] — 2026-12-11 — dependency floor: door kit vendored, hooks routed through it, floors declared (python 3.9 / shell 3.2)
+
+### Added — dependency floor (floor-rollout plan, Task 7 instance for check-code)
+
+- **Door kit vendored** (`lib/door/` via `door-kit vendor`; drift-gated by `bin/door-kit check`,
+  which rtc-ship now runs as a ship gate for any repo with `lib/door/door-kit.json`): POSIX sh
+  door helpers (`door_need_python`, `door_need_uv`, `door_once`, `door_exec`) plus the pinned
+  private uv 0.13.9 with dual-verified checksums. On an untouched Mac — no Command Line Tools,
+  so `/usr/bin/python3` is only Apple's installer shim — a door prints ONE reason naming the
+  root-free route instead of crashing or opening an install dialog.
+- **All hooks route through `bin/cc-door --hook`**; the CLI door is `bin/check-code` (sh
+  wrapper → `cc-door` → `bin/check-code.py`). Hook mode prints the reason once per session on
+  stdout and exits 0, so the session never breaks; interactive mode offers the private
+  uv-fetched Python once per session on a TTY only. A non-interactive door never downloads.
+- **Floors declared** in `rtc-ship.json`: `python_floor` 3.9, `shell_floor` 3.2, with
+  `tests/test_doors.sh` (floor-sandbox probes asserting every door WORKS/REASON at the base
+  floor) as the floor test command. Gate receipt: `rtc-ship.sh --test-only` EXIT:0 — suite
+  322 passed, door-kit check pass, python floor (3.9) pass, shell floor (bash 3.2) pass.
+- **Portable carries the kit**: `scripts/cc-door`, `scripts/check-code` and `lib/door/*` ship
+  in `portable/`; hook/skill references are rewritten `bin/` → `scripts/` by the pinned
+  transforms (lookahead-guarded so the bare wrapper name never eats the `.py` path).
+- Tests: `tests/test_doors.sh` RED first (all three doors CRASH 127 at the base floor before
+  the wrapper existed), hook-command pins updated to the door-routed form, plus a spawn-seam
+  test running the exact SessionStart command under `PATH=/usr/bin:/bin
+  DEVELOPER_DIR=/nonexistent` — the old `python3 …` command fails there (xcrun error), the
+  door-routed one exits 0 with one reason. Suite 322/322; portable tests 10/10 including the
+  extended host→portable file-set pin.
+- README gains "Requirements and floor"; README and SKILL.md commands now use the
+  `bin/check-code` wrapper.
+
 ## [0.8.0] — 2026-12-10 — obs 0225: SKILL-BUDGET re-fires when the word count grows past the last reported count
 
 ### Fixed — the once-per-session SKILL-BUDGET flag could not see growth

@@ -2943,9 +2943,37 @@ def test_hooks_json_runs_sync_on_session_start():
                        .read_text(encoding="utf-8"))
     hook_cmds = [h for e in (hooks["hooks"].get("SessionStart") or [])
                  for h in e.get("hooks", [])]
-    assert any(h.get("command") == 'python3 "${CLAUDE_PLUGIN_ROOT}/bin/check-code.py" sync'
+    assert any(h.get("command") == 'sh "${CLAUDE_PLUGIN_ROOT}/bin/cc-door" --hook '
+                                    '"${CLAUDE_PLUGIN_ROOT}/bin/check-code.py" sync'
                for h in hook_cmds)
     assert all(h.get("timeout") == 5 for h in hook_cmds)   # the hook must never block
+
+
+def test_all_hooks_route_through_the_door_wrapper():
+    hooks = json.loads((SCRIPT.parent.parent / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+    cmds = [h.get("command") for e in hooks["hooks"].values()
+            for hh in e for h in hh.get("hooks", [])]
+    assert cmds, "no hooks registered"
+    for c in cmds:
+        assert c.startswith('sh "${CLAUDE_PLUGIN_ROOT}/bin/cc-door" --hook '), c
+    assert any(c.endswith('bin/check-code.py" hook') for c in cmds)
+    assert any(c.endswith('bin/check-code.py" sync') for c in cmds)
+
+
+def test_hook_command_survives_a_no_clt_spawner_path(tmp_path):
+    # spawn seam: run the exact SessionStart command under the worst spawner PATH —
+    # /usr/bin:/bin with DEVELOPER_DIR=/nonexistent makes /usr/bin/python3 Apple's
+    # installer shim, which the door must not execute. Hook mode prints ONE reason on
+    # stdout and exits 0, so the session never breaks.
+    hooks = json.loads((SCRIPT.parent.parent / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+    cmd = next(h["command"] for e in hooks["hooks"]["SessionStart"] for h in e["hooks"])
+    cmd = cmd.replace("${CLAUDE_PLUGIN_ROOT}", str(SCRIPT.parent.parent))
+    env = {"PATH": "/usr/bin:/bin", "DEVELOPER_DIR": "/nonexistent",
+           "HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
+    r = subprocess.run(["sh", "-c", cmd], env=env, stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert "needs Python" in r.stdout, r.stdout
 
 
 def test_sync_help_documents_worker_flag_and_unknown_flag_exits_2():

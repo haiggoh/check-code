@@ -2,10 +2,10 @@
   "hooks": {
     "PostToolUse": [
       {"matcher": "Edit|Write|MultiEdit",
-       "hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/check-code.py\" hook", "timeout": 30}]}
+       "hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/cc-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/scripts/check-code.py\" hook", "timeout": 30}]}
     ],
     "SessionStart": [
-      {"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/check-code.py\" sync", "timeout": 5}]}
+      {"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/cc-door\" --hook \"${CLAUDE_PLUGIN_ROOT}/scripts/check-code.py\" sync", "timeout": 5}]}
     ]
   }
 }

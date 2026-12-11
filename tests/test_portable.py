@@ -67,7 +67,9 @@ def test_host_to_portable_file_set_is_pinned():
     refs = re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([^\s\"'\\]+)", json.dumps(hooks))
     for rel in refs:
         # the pinned transform maps the host bin/ location into portable scripts/
-        portable_rel = rel.replace("bin/check-code.py", "scripts/check-code.py", 1)
+        mapping = {"bin/check-code.py": "scripts/check-code.py",
+                   "bin/cc-door": "scripts/cc-door"}
+        portable_rel = mapping.get(rel, rel)
         assert (PORTABLE / portable_rel).exists(), \
             f"hook script missing from portable/: {rel} -> {portable_rel}"
     assert (ROOT / "bin" / "check-code.py").is_file()

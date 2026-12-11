@@ -1,0 +1,106 @@
+#!/bin/sh
+# cc-door — door wrapper for check-code's Python entry point (lib/door kit; README
+# "Requirements and floor" lists the doors). The real entry stays bin/check-code.py;
+# this wrapper adds the floor check in front of it: /bin/sh + bash 3.2 safe, and no
+# python3 without the Command Line Tools (/usr/bin/python3 is then only Apple's
+# installer shim, which must never be executed).
+#
+# Usage:  cc-door [--hook] <entry.py> [args...]
+#   --hook   non-interactive caller (hook): missing Python -> ONE reason once per
+#            session on stdout, exit 0, so the session never breaks.
+#   default  interactive CLI: on a TTY offers the root-free uv fetch ONCE per session;
+#            otherwise ONE reason on stderr, exit 1.
+#   args after <entry.py> are forwarded UNPARSED to the entry (shim contract): the entry
+#   owns the parser, so its --help prints its own usage and a bad flag exits 2 from it.
+# shellcheck shell=sh
+set -u
+
+usage() {
+  cat <<'EOF'
+Usage: cc-door [--hook] <entry.py> [args...]
+
+Door wrapper for check-code's Python entry point (lib/door kit).
+  --hook        non-interactive: missing Python -> one reason once per session, exit 0
+  -h, --help    this usage (as first arg); after the entry it is forwarded to the entry
+  <entry.py>    the real Python entry, relative to the repo root or absolute
+  [args...]     forwarded unparsed to the entry
+EOF
+}
+
+SELF=$0
+while [ -L "$SELF" ]; do
+  LINK=$(readlink "$SELF")
+  case $LINK in /*) SELF=$LINK ;; *) SELF=$(dirname "$SELF")/$LINK ;; esac
+done
+ROOT=$(cd "$(dirname "$SELF")/.." && pwd)
+# shellcheck disable=SC1091  # sourced at runtime from the resolved repo root
+. "$ROOT/lib/door/door.sh"
+
+# shellcheck disable=SC2034  # read by the sourced door.sh, not by this file
+DOOR_PROG=check-code
+# shellcheck disable=SC2034
+DOOR_INTERACTIVE="check-code (run once on a terminal to fetch a private Python, no admin rights)"
+
+MODE=interactive
+case ${1:-} in
+  --hook) MODE=hook; shift ;;
+  -h|--help) usage; exit 0 ;;
+  --*) usage >&2; exit 2 ;;
+esac
+ENTRY=${1:-}
+if [ -z "$ENTRY" ]; then usage >&2; exit 2; fi
+shift
+case $ENTRY in /*) ;; *) ENTRY=$ROOT/$ENTRY ;; esac
+if [ ! -f "$ENTRY" ]; then
+  printf 'cc-door: entry not found: %s\n' "$ENTRY" >&2
+  exit 2
+fi
+
+out=$(door_need_python 3.9 2>&1); rc=$?
+py=
+case $rc in
+  0) py=$out ;;
+  2) printf '%s\n' "$out" >&2; exit 2 ;;  # DOOR_PYTHON set-but-invalid: fail loudly
+  *) reason=$out ;;
+esac
+
+if [ -z "$py" ] && [ "$MODE" != "hook" ] && door_is_tty; then
+  MARK="${TMPDIR:-/tmp}/door-once-${DOOR_SESSION:-$PPID}/uv-offer"
+  if [ ! -e "$MARK" ]; then
+    printf '%s\n' 'check-code: needs Python >= 3.9. Fetch a private Python via uv (~20 MB, no admin rights)? [y/N]' >&2
+    read -r ans || ans=
+    mkdir -p "$(dirname "$MARK")" 2>/dev/null
+    : > "$MARK" 2>/dev/null
+    case $ans in
+      [yY]|[yY][eE][sS])
+        uv_out=$(DOOR_ALLOW_INSTALL=1 door_need_uv 2>&1); uv_rc=$?
+        if [ "$uv_rc" -eq 0 ]; then
+          uv=$uv_out
+          "$uv" python install 3.9 >/dev/null 2>&1 || true
+          py_out=$("$uv" python find 3.9 2>&1); py_rc=$?
+          if [ "$py_rc" -eq 0 ]; then py=$py_out; else printf '%s\n' "$py_out" >&2; fi
+        else
+          printf '%s\n' "$uv_out" >&2
+        fi ;;
+    esac
+  fi
+fi
+
+if [ -z "$py" ]; then
+  if [ "$MODE" = "hook" ]; then
+    # exit 0 keeps the session safe; the reason goes to STDOUT (a hook's stdout with exit 0
+    # is displayed), once per session — so the floor probe classifies WORKS, not SILENT
+    MARKKEY="python-$(printf '%s' "$ENTRY" | tr / -)"
+    MARK="${TMPDIR:-/tmp}/door-once-${DOOR_SESSION:-$PPID}/$MARKKEY"
+    if [ ! -e "$MARK" ]; then
+      mkdir -p "$(dirname "$MARK")" 2>/dev/null
+      : > "$MARK" 2>/dev/null
+      printf '%s\n' "$reason"
+    fi
+    exit 0
+  fi
+  printf '%s\n' "$reason" >&2
+  exit 1
+fi
+
+door_exec "$(dirname "$py")" "$py" "$ENTRY" "$@"

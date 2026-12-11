@@ -62,8 +62,8 @@ Rust check is worse than none.
 ## Setup: choose the linters up front
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/bin/check-code.py" setup                  # interactive menu
-python3 "${CLAUDE_PLUGIN_ROOT}/bin/check-code.py" setup --yes            # scripted: polyglot
+sh "${CLAUDE_PLUGIN_ROOT}/bin/check-code" setup                  # interactive menu
+sh "${CLAUDE_PLUGIN_ROOT}/bin/check-code" setup --yes            # scripted: polyglot
 ```
 
 | Tier | Installs | Covers |
@@ -88,8 +88,8 @@ idempotent and may change it — `doctor` shows the current one.
 
 ## Auto-install: missing linters install themselves at session start
 
-A `SessionStart` hook runs `check-code.py sync` (5 s timeout, fail-open, returns in under a
-second — it never installs anything itself). If linters of the recorded tier (or the `polyglot`
+A `SessionStart` hook runs `sync` through the `cc-door` door wrapper (5 s timeout, fail-open,
+returns in under a second — it never installs anything itself). If linters of the recorded tier (or the `polyglot`
 default when `setup` never ran) are **missing**, it spawns one detached worker
 (`sync --worker`) and prints a single line — `🩻 check-code: installing <ids> for your
 <polyglot> tier in the background`. The worker installs what is missing through the package
@@ -143,7 +143,7 @@ The command must print `file:line[:col]: message [(rule)]` lines. Most linters o
 ## CLI
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/bin/check-code.py" --help
+sh "${CLAUDE_PLUGIN_ROOT}/bin/check-code" --help
   hook          PostToolUse entry point (hook JSON on stdin)
   check FILE    lint a whole file the way the hook would
   doctor        which linters are installed, and the recorded coverage tier
@@ -168,10 +168,29 @@ Through the haiggoh marketplace (get-haiggoh), or:
 /plugin install check-code@haiggoh
 ```
 
-Requires `python3` 3.9+. Then pick your coverage — one run, not per-package installs:
+## Requirements and floor
+
+Base floor = an untouched Mac: `/bin/sh`, `/bin/bash` 3.2, **no** Command Line Tools
+(`/usr/bin/python3` is then only Apple's installer shim, which is never executed), no Homebrew.
+Every entry point is a *door* routed through `bin/cc-door` (vendored `lib/door/`, drift-gated by
+`door-kit check`):
+
+| door | base-floor verdict | root-free route |
+|---|---|---|
+| `check-code` CLI (`bin/check-code` sh wrapper → `cc-door` → `bin/check-code.py`) | REASON | CLT (`xcode-select --install`), or on a TTY one confirmed private uv-fetched Python (~20 MB) |
+| PostToolUse hook (`hook` via `cc-door --hook`) | WORKS (one reason on stdout, exit 0) | same |
+| SessionStart hook (`sync` via `cc-door --hook`) | WORKS (one reason on stdout, exit 0) | same |
+
+Full compatibility at the floor: **partial** — every door works or prints one reason naming the
+root-free route; a non-interactive door (a hook) never downloads anything.
+`tests/test_doors.sh` asserts WORKS/REASON for every door at the base floor
+(`floor-sandbox.sh macos --probe`). Floors declared in `rtc-ship.json`: `python_floor` 3.9,
+`shell_floor` 3.2 (door tests as the floor test command).
+
+Requires a `python3` 3.9+. Then pick your coverage — one run, not per-package installs:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/bin/check-code.py" setup --yes   # polyglot: the default
+sh "${CLAUDE_PLUGIN_ROOT}/bin/check-code" setup --yes   # polyglot: the default
 ```
 
 `polyglot` (ruff + shellcheck + biome + typescript-lsp, swiftlint, rubocop, actionlint) is the

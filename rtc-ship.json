@@ -7,7 +7,10 @@
   "manifest": ".claude-plugin/plugin.json",
   "changelog": "CHANGELOG.md",
 
-
+  "shell_floor": "3.2",
+  "shell_floor_test_cmd": "sh tests/test_doors.sh",
+  "python_floor": "3.9",
+  "python_floor_test_cmd": "sh bin/check-code --help",
 
   "refresh_plugin": "check-code",
   "require_default_branch_checkout": true

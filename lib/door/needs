@@ -1,0 +1,29 @@
+lib/door/needs — the "needs table" format
+=========================================
+
+A door (hook, bin/* command, menu) declares each external dependency as ONE row:
+
+    name | how detected | root-free route | help line
+
+  name            the dependency, as the door_need_* helper names it (python3, uv, ...)
+  how detected    the exact check the door runs before anything else
+  root-free route how to get it without admin rights and without Homebrew
+  help line       the ONE stderr line the door prints when the need is unmet
+
+Example — the rows lib/door implements today:
+
+  python3 | door_need_python 3.9 | the Command Line Tools, or a door-fetched Python via the setup command | needs Python >= 3.9 — install the Command Line Tools (xcode-select --install) or run <the interactive door> to fetch one without admin rights
+  uv | door_need_uv | a pinned private uv at ~/.local/share/door-kit/uv-<version>/uv, fetched once (~20 MB, no admin rights) | needs uv (fetched once, ~20 MB, no admin rights) — run <the interactive door>
+
+Rules every door follows:
+
+  - One need, one row. The help line is ONE line: it names the need and the root-free
+    route, and never stacks advice.
+  - Detection must never RUN the unmet dependency's installer shim: on a fresh Mac,
+    /usr/bin/python3 without the Command Line Tools opens an install dialog. The door
+    checks xcode-select -p first (see DOOR_SHIM_PYTHON in lib/door/door.sh).
+  - Anything fetched is fetched PRIVATE (under $DOOR_HOME or $TMPDIR), checksum-pinned
+    against a dual-verified table, and never written to PATH, rc files, or a tool the
+    user already has. A non-interactive door never downloads at all.
+  - A vendored copy carries lib/door/door-kit.json; `door-kit check <repo>` fails when a
+    copy drifts from the source kit (run-to-completion).

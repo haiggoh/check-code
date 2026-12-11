@@ -19,7 +19,7 @@ installed and reports findings **on the lines the edit touched** (the whole file
   scope unless the user asks.
 - `check-code: .ts edits are not linted — missing linters install automatically at the next
   session start …` means no installed linter covers the file's language. The install happens on
-  its own at the next session start; `python3 "${CLAUDE_PLUGIN_ROOT}/bin/check-code.py setup
+  its own at the next session start; `sh "${CLAUDE_PLUGIN_ROOT}/bin/check-code" setup
   --tier polyglot` (menu on a terminal) does it right now, and `setup --tier none` silences the
   notice instead.
 - `check-code: <linter> is missing but your "<tier>" tier includes it — it installs automatically
@@ -103,7 +103,7 @@ Extra linters go in `~/.claude/check-code/linters.local.json`:
 
 The command must print `file:line[:col]: message [(rule)]` lines (most linters have a
 `unix`/`gcc`/`compact` format). Check the setup with
-`python3 "${CLAUDE_PLUGIN_ROOT}/bin/check-code.py" doctor`, and try a file with `check <file>`.
+`sh "${CLAUDE_PLUGIN_ROOT}/bin/check-code" doctor`, and try a file with `check <file>`.
 
 ## Branding (🩻🔬)
 

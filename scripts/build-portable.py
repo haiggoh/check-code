@@ -57,18 +57,37 @@ COPY_FILES = [
     ".claude-plugin/plugin.json",
     "hooks/hooks.json",
     "scripts/check-code.py",
+    # the CLI door (bin/check-code) and its wrapper (bin/cc-door), plus the vendored
+    # door kit they source — hooks at the base floor must work in the portable layout too
+    "scripts/check-code",
+    "scripts/cc-door",
+    "lib/door/door.sh",
+    "lib/door/door-uv.sh",
+    "lib/door/door-kit.json",
+    "lib/door/needs",
     # the CLI's __file__-relative runtime resources: the tslsp driver and the probe
     # fixture. Without them typescript-lsp cannot run and never passes its probe.
     "scripts/tslsp-lint.py",
     "scripts/probe/bad.ts",
     "skills/check-code/SKILL.md",
 ]
-HOST_TO_PORTABLE = {"scripts/check-code.py": "bin/check-code.py"}  # host rel -> portable rel
+HOST_TO_PORTABLE = {"scripts/check-code.py": "bin/check-code.py",   # host rel -> portable rel
+                    "scripts/check-code": "bin/check-code",
+                    "scripts/cc-door": "bin/cc-door"}
 TRANSFORMS = {
+    # order matters: the .py pattern first, then the bare wrapper name (lookahead keeps
+    # the bare pattern off the .py path). The raw JSON text has \" after a path, so no
+    # pattern may anchor on a quote.
     "hooks/hooks.json": [(r"\$\{CLAUDE_PLUGIN_ROOT\}/bin/check-code\.py",
-                           "${CLAUDE_PLUGIN_ROOT}/scripts/check-code.py")],
+                           "${CLAUDE_PLUGIN_ROOT}/scripts/check-code.py"),
+                          (r"\$\{CLAUDE_PLUGIN_ROOT\}/bin/cc-door(?![\w.])",
+                           "${CLAUDE_PLUGIN_ROOT}/scripts/cc-door")],
     "skills/check-code/SKILL.md": [(r"\$\{CLAUDE_PLUGIN_ROOT\}/bin/check-code\.py",
-                                    "${CLAUDE_PLUGIN_ROOT}/scripts/check-code.py")],
+                                    "${CLAUDE_PLUGIN_ROOT}/scripts/check-code.py"),
+                                   (r"\$\{CLAUDE_PLUGIN_ROOT\}/bin/check-code(?![\w.])",
+                                    "${CLAUDE_PLUGIN_ROOT}/scripts/check-code"),
+                                   (r"\$\{CLAUDE_PLUGIN_ROOT\}/bin/cc-door(?![\w.])",
+                                    "${CLAUDE_PLUGIN_ROOT}/scripts/cc-door")],
 }
 
 # component metadata per C2/C3 vocabulary (adaptation class / evidence level / surfaces)
@@ -102,6 +121,33 @@ COMPONENTS = [
      "adaptation_class": "native-unchanged", "evidence_level": "fixture-tested",
      "surfaces": {"chat": False, "cowork": True, "code": True},
      "notes": "copied verbatim; one planted TS2322 — the functional probe's input"},
+    {"path": "scripts/check-code", "kind": "door-wrapper",
+     "adaptation_class": "mechanical", "evidence_level": "source-inspected",
+     "surfaces": {"chat": False, "cowork": True, "code": True},
+     "notes": "CLI door: bin/check-code on the host moves to scripts/check-code here; sh wrapper "
+              "exec'ing cc-door with the entry, so a base-floor Mac gets one reason, not a shim dialog"},
+    {"path": "scripts/cc-door", "kind": "door-wrapper",
+     "adaptation_class": "mechanical", "evidence_level": "source-inspected",
+     "surfaces": {"chat": False, "cowork": True, "code": True},
+     "notes": "hook/CLI door wrapper (lib/door kit); hooks reference it as scripts/cc-door in "
+              "portable via TRANSFORMS"},
+    {"path": "lib/door/door.sh", "kind": "library",
+     "adaptation_class": "mechanical", "evidence_level": "source-inspected",
+     "surfaces": {"chat": False, "cowork": True, "code": True},
+     "notes": "vendored door kit (door-kit vendor, source run-to-completion); drift-gated by "
+              "bin/door-kit check at ship time via lib/door/door-kit.json"},
+    {"path": "lib/door/door-uv.sh", "kind": "library",
+     "adaptation_class": "mechanical", "evidence_level": "source-inspected",
+     "surfaces": {"chat": False, "cowork": True, "code": True},
+     "notes": "vendored door kit: pinned private uv for interactive doors; never on PATH"},
+    {"path": "lib/door/door-kit.json", "kind": "manifest",
+     "adaptation_class": "mechanical", "evidence_level": "source-inspected",
+     "surfaces": {"chat": False, "cowork": True, "code": True},
+     "notes": "sha256 manifest of the vendored kit; rtc-ship's door-kit check gate reads it"},
+    {"path": "lib/door/needs", "kind": "doc",
+     "adaptation_class": "mechanical", "evidence_level": "source-inspected",
+     "surfaces": {"chat": False, "cowork": True, "code": True},
+     "notes": "needs-table format doc shipped with the kit"},
 ]
 
 
