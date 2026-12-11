@@ -35,6 +35,8 @@ done
 ROOT=$(cd "$(dirname "$SELF")/.." && pwd)
 # shellcheck disable=SC1091  # sourced at runtime from the resolved repo root
 . "$ROOT/lib/door/door.sh"
+# shellcheck disable=SC1091  # door_need_uv + DOOR_UV_VERSION for the private-uv route
+. "$ROOT/lib/door/door-uv.sh"
 
 # shellcheck disable=SC2034  # read by the sourced door.sh, not by this file
 DOOR_PROG=check-code
@@ -64,6 +66,15 @@ case $rc in
   *) reason=$out ;;
 esac
 
+# A private uv-fetched Python from an earlier interactive run is reused without asking
+# again (uv python find never downloads); PATH and CLT Python still win.
+if [ -z "$py" ]; then
+  _cc_uv=${DOOR_HOME:-$HOME/.local/share/door-kit}/uv-$DOOR_UV_VERSION/uv
+  if [ -x "$_cc_uv" ] && _cc_py=$("$_cc_uv" python find 3.9 2>/dev/null); then
+    py=$_cc_py
+  fi
+fi
+
 if [ -z "$py" ] && [ "$MODE" != "hook" ] && door_is_tty; then
   MARK="${TMPDIR:-/tmp}/door-once-${DOOR_SESSION:-$PPID}/uv-offer"
   if [ ! -e "$MARK" ]; then
@@ -73,14 +84,12 @@ if [ -z "$py" ] && [ "$MODE" != "hook" ] && door_is_tty; then
     : > "$MARK" 2>/dev/null
     case $ans in
       [yY]|[yY][eE][sS])
-        uv_out=$(DOOR_ALLOW_INSTALL=1 door_need_uv 2>&1); uv_rc=$?
-        if [ "$uv_rc" -eq 0 ]; then
-          uv=$uv_out
+        # Only stdout is captured: fd 2 stays the terminal, so door_need_uv's door_is_tty
+        # check still sees a real tty inside $(...) — and on failure its ONE reason goes
+        # straight to the user's stderr.
+        if uv=$(DOOR_ALLOW_INSTALL=1 door_need_uv); then
           "$uv" python install 3.9 >/dev/null 2>&1 || true
-          py_out=$("$uv" python find 3.9 2>&1); py_rc=$?
-          if [ "$py_rc" -eq 0 ]; then py=$py_out; else printf '%s\n' "$py_out" >&2; fi
-        else
-          printf '%s\n' "$uv_out" >&2
+          if py_out=$("$uv" python find 3.9 2>&1); then py=$py_out; else printf '%s\n' "$py_out" >&2; fi
         fi ;;
     esac
   fi

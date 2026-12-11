@@ -154,15 +154,15 @@
     "lib/door/door-uv.sh": "39f650fd9615b1312ce767b657d6d80596d89dca4919b109967918e47551eeb9",
     "lib/door/door.sh": "201756023b6f6f489c66aada975f29ab7f9c244fd1d2e8fdaee66285ad076aaf",
     "lib/door/needs": "474ff562ee1a34a3563f1cc8020903cf79dce4ee19dfd9d6974de531b4cbfafa",
-    "scripts/cc-door": "da7e39b6c00c5040bd87fc823a1914e29bcd5c8227cd51645e83855074f416dd",
-    "scripts/check-code": "8e7e4b398c4625bd400b5d91720cb1cd4969c0c21c01c84720811460de6471db",
+    "scripts/cc-door": "0fb6093cd3bcb1ebf9abe3a32606c2627c7e4709ae0c4c06fcaf442dd40b81db",
+    "scripts/check-code": "d2b16333e7e43522a96c33162b328ad89fc55a8a2dabc6d63494b4d9461338dc",
     "scripts/check-code.py": "2918408b4aa2ac9d6bd867451144b0f2b253070b6b6959128ab3566d91fd96c9",
     "scripts/probe/bad.ts": "3627cf2be833dec13811eeb86adfc50c78fdb1179de4d421686237d8ca087b57",
     "scripts/tslsp-lint.py": "2cabd1148a698ad0927b19ff5e684dfa0d072b2946a042f486f1ead09cae53d9",
     "skills/check-code/SKILL.md": "2c098c255dbeb2f7575862ca8259ef5d4593b508cf65207124739dfe2f74c025"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "126cf0a43ed1c5b1d7f0e82510c525251b9ff547",
+  "source_commit": "d10446d435d7d4726e82bbb63c80fcdea0b77d53",
   "source_repo": "haiggoh/check-code",
   "transform_version": "1"
 }

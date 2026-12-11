@@ -77,6 +77,14 @@ def test_host_to_portable_file_set_is_pinned():
         (ROOT / "bin" / "check-code.py").read_bytes(), "script must be copied verbatim after the move"
 
 
+def test_portable_cli_door_wrapper_resolves_scripts_not_bin():
+    text = (PORTABLE / "scripts" / "check-code").read_text(encoding="utf-8")
+    assert "$ROOT/scripts/cc-door" in text, "portable wrapper must resolve its peers in scripts/"
+    assert "$ROOT/bin/" not in text, "stale $ROOT/bin/ reference in the portable wrapper"
+    assert (PORTABLE / "scripts" / "check-code").stat().st_mode & 0o111, \
+        "portable wrapper must keep the executable bit"
+
+
 def test_portable_closure_complete_and_no_escapes():
     for p in sorted(PORTABLE.rglob("*")):
         assert not p.is_symlink(), f"symlink in portable package: {p}"

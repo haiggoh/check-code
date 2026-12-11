@@ -2960,6 +2960,9 @@ def test_all_hooks_route_through_the_door_wrapper():
     assert any(c.endswith('bin/check-code.py" sync') for c in cmds)
 
 
+@pytest.mark.skipif(sys.platform != "darwin",
+                    reason="the CLT-shim simulation (DEVELOPER_DIR=/nonexistent) is macOS-only; "
+                           "on Linux /usr/bin/python3 is a real python and the door finds it")
 def test_hook_command_survives_a_no_clt_spawner_path(tmp_path):
     # spawn seam: run the exact SessionStart command under the worst spawner PATH —
     # /usr/bin:/bin with DEVELOPER_DIR=/nonexistent makes /usr/bin/python3 Apple's
@@ -2974,6 +2977,20 @@ def test_hook_command_survives_a_no_clt_spawner_path(tmp_path):
                        capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert "needs Python" in r.stdout, r.stdout
+
+
+def test_cc_door_sources_the_uv_library():
+    # regression guard: door_need_uv lives in lib/door/door-uv.sh and is NOT defined by
+    # door.sh — a wrapper that forgets to source it breaks the private-uv route with
+    # "door_need_uv: not found" (caught by the 0.9.0 validator review)
+    root = SCRIPT.parent.parent
+    wrapper = (root / "bin" / "cc-door").read_text(encoding="utf-8")
+    assert "lib/door/door-uv.sh" in wrapper
+    r = subprocess.run(["sh", "-c",
+                        '. "$1/lib/door/door.sh"; . "$1/lib/door/door-uv.sh"; '
+                        'command -v door_need_uv >/dev/null && echo LOADED',
+                        "sh", str(root)], capture_output=True, text=True, timeout=15)
+    assert r.returncode == 0 and "LOADED" in r.stdout, r.stdout + r.stderr
 
 
 def test_sync_help_documents_worker_flag_and_unknown_flag_exits_2():

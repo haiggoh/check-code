@@ -88,6 +88,9 @@ TRANSFORMS = {
                                     "${CLAUDE_PLUGIN_ROOT}/scripts/check-code"),
                                    (r"\$\{CLAUDE_PLUGIN_ROOT\}/bin/cc-door(?![\w.])",
                                     "${CLAUDE_PLUGIN_ROOT}/scripts/cc-door")],
+    # the CLI door wrapper resolves its peers via $ROOT/bin/ on the host; in portable
+    # the same files live at $ROOT/scripts/
+    "scripts/check-code": [(r"\$ROOT/bin/", "$ROOT/scripts/")],
 }
 
 # component metadata per C2/C3 vocabulary (adaptation class / evidence level / surfaces)
@@ -201,7 +204,9 @@ def build_tree(root, dest):
         else:
             with open(src, "rb") as i, open(dst, "wb") as o:
                 shutil.copyfileobj(i, o)
-        os.chmod(dst, 0o755 if rel.endswith((".sh", ".py")) else 0o644)
+        # keep the host's executable bit (extensionless wrappers like scripts/check-code
+        # must stay runnable in portable too)
+        os.chmod(dst, 0o755 if os.access(src, os.X_OK) else 0o644)
     return manifest
 
 

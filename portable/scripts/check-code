@@ -15,6 +15,6 @@ ROOT=$(cd "$(dirname "$SELF")/.." && pwd)
 # -h/--help here is forwarded so the real CLI prints its own help; an unknown flag
 # exits 2 (cc-door before the entry, the entry's parser after it).
 case ${1:-} in
-  -h|--help) exec sh "$ROOT/bin/cc-door" "$ROOT/bin/check-code.py" --help ;;
+  -h|--help) exec sh "$ROOT/scripts/cc-door" "$ROOT/scripts/check-code.py" --help ;;
 esac
-exec sh "$ROOT/bin/cc-door" "$ROOT/bin/check-code.py" "$@"
+exec sh "$ROOT/scripts/cc-door" "$ROOT/scripts/check-code.py" "$@"
