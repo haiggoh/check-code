@@ -162,7 +162,7 @@
     "skills/check-code/SKILL.md": "2c098c255dbeb2f7575862ca8259ef5d4593b508cf65207124739dfe2f74c025"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "d10446d435d7d4726e82bbb63c80fcdea0b77d53",
+  "source_commit": "99161abdd7cd760b37c91ae2e9b3f770be0e7ea5",
   "source_repo": "haiggoh/check-code",
   "transform_version": "1"
 }

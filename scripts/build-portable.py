@@ -204,9 +204,10 @@ def build_tree(root, dest):
         else:
             with open(src, "rb") as i, open(dst, "wb") as o:
                 shutil.copyfileobj(i, o)
-        # keep the host's executable bit (extensionless wrappers like scripts/check-code
-        # must stay runnable in portable too)
-        os.chmod(dst, 0o755 if os.access(src, os.X_OK) else 0o644)
+        # .sh/.py stay executable as before; extensionless wrappers (scripts/check-code,
+        # scripts/cc-door) follow the host's executable bit
+        os.chmod(dst, 0o755 if rel.endswith((".sh", ".py")) or os.access(src, os.X_OK)
+                 else 0o644)
     return manifest
 
 
