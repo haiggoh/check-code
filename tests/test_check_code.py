@@ -2993,6 +2993,33 @@ def test_cc_door_sources_the_uv_library():
     assert r.returncode == 0 and "LOADED" in r.stdout, r.stdout + r.stderr
 
 
+@pytest.mark.skipif(sys.platform != "darwin",
+                    reason="the CLT-shim simulation (DEVELOPER_DIR=/nonexistent) is macOS-only")
+def test_cc_door_reuses_a_uv_fetched_python_in_hook_mode(tmp_path):
+    # a private uv from an earlier interactive run is rediscovered via `uv python find`
+    # (a local lookup, never a download); the hook then runs the entry with that Python
+    root = SCRIPT.parent.parent
+    fake_home = tmp_path / "door-home"
+    uv_dir = fake_home / "uv-0.13.9"
+    uv_dir.mkdir(parents=True)
+    fake_py = tmp_path / "fake-python"
+    fake_py.write_text("#!/bin/sh\necho RAN_WITH_FAKE_PY \"$@\"\n")
+    fake_py.chmod(0o755)
+    uv = uv_dir / "uv"
+    uv.write_text('#!/bin/sh\nif [ "$1" = python ] && [ "$2" = find ]; then '
+                  f'printf \'%s\\n\' "{fake_py}"; exit 0; fi\nexit 1\n')
+    uv.chmod(0o755)
+    entry = tmp_path / "entry.py"
+    entry.write_text("print('unused')\n")
+    env = {"PATH": "/usr/bin:/bin", "DEVELOPER_DIR": "/nonexistent",
+           "HOME": str(tmp_path), "DOOR_HOME": str(fake_home), "TMPDIR": str(tmp_path)}
+    r = subprocess.run(["sh", str(root / "bin" / "cc-door"), "--hook", str(entry)],
+                       env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert "RAN_WITH_FAKE_PY" in r.stdout, r.stdout + r.stderr
+
+
 def test_sync_help_documents_worker_flag_and_unknown_flag_exits_2():
     r = cli("sync", "--help")
     assert r.returncode == 0 and "--worker" in r.stdout

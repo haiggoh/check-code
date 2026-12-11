@@ -89,7 +89,12 @@ if [ -z "$py" ] && [ "$MODE" != "hook" ] && door_is_tty; then
         # straight to the user's stderr.
         if uv=$(DOOR_ALLOW_INSTALL=1 door_need_uv); then
           "$uv" python install 3.9 >/dev/null 2>&1 || true
-          if py_out=$("$uv" python find 3.9 2>&1); then py=$py_out; else printf '%s\n' "$py_out" >&2; fi
+          # stdout only: a stderr warning from uv must not pollute the python path
+          if py_out=$("$uv" python find 3.9 2>/dev/null); then
+            py=$py_out
+          else
+            printf '%s\n' "cc-door: uv is installed but 'uv python find 3.9' found no Python 3.9 — run 'uv python install 3.9' once on a terminal" >&2
+          fi
         fi ;;
     esac
   fi

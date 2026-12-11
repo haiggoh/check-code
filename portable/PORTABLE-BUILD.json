@@ -154,7 +154,7 @@
     "lib/door/door-uv.sh": "39f650fd9615b1312ce767b657d6d80596d89dca4919b109967918e47551eeb9",
     "lib/door/door.sh": "201756023b6f6f489c66aada975f29ab7f9c244fd1d2e8fdaee66285ad076aaf",
     "lib/door/needs": "474ff562ee1a34a3563f1cc8020903cf79dce4ee19dfd9d6974de531b4cbfafa",
-    "scripts/cc-door": "0fb6093cd3bcb1ebf9abe3a32606c2627c7e4709ae0c4c06fcaf442dd40b81db",
+    "scripts/cc-door": "0ee94d78967347f13261019ee86ce224813f7651925e7f3be7e828582d1aaad5",
     "scripts/check-code": "d2b16333e7e43522a96c33162b328ad89fc55a8a2dabc6d63494b4d9461338dc",
     "scripts/check-code.py": "2918408b4aa2ac9d6bd867451144b0f2b253070b6b6959128ab3566d91fd96c9",
     "scripts/probe/bad.ts": "3627cf2be833dec13811eeb86adfc50c78fdb1179de4d421686237d8ca087b57",
@@ -162,7 +162,7 @@
     "skills/check-code/SKILL.md": "2c098c255dbeb2f7575862ca8259ef5d4593b508cf65207124739dfe2f74c025"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "99161abdd7cd760b37c91ae2e9b3f770be0e7ea5",
+  "source_commit": "6a176c4b6173b76b8b993cf207ec934d59beed97",
   "source_repo": "haiggoh/check-code",
   "transform_version": "1"
 }
