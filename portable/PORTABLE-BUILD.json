@@ -148,7 +148,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "cb9e484776fb4d116230a2851098d05309dcd569d8c9f2c46f1b7e21b82db1c9",
+    ".claude-plugin/plugin.json": "d90e197b5473db3868af6f1b1635d1b40fa8c9e7f9680c7d38cdfc73fd86a082",
     "hooks/hooks.json": "b9558cc351c8cd79efdb3e2a935c0499e6eccfc7b527aad898d55c4e216fe1b2",
     "lib/door/door-kit.json": "67b231cde9e59d1f5219b0bc2b3ace1dc0ec6d63da8a98b1dda3db528537d42a",
     "lib/door/door-uv.sh": "39f650fd9615b1312ce767b657d6d80596d89dca4919b109967918e47551eeb9",
@@ -162,7 +162,7 @@
     "skills/check-code/SKILL.md": "2c098c255dbeb2f7575862ca8259ef5d4593b508cf65207124739dfe2f74c025"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "6a176c4b6173b76b8b993cf207ec934d59beed97",
+  "source_commit": "8226bd891b8a62f033954164b5b78c93cf8c861e",
   "source_repo": "haiggoh/check-code",
   "transform_version": "1"
 }
